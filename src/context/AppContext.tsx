@@ -467,6 +467,7 @@ interface AppContextType {
     note?: string;
     paidAt?: string;
   }) => CurrencyStockMovement;
+  deleteGoldCurrencyMovement: (movementId: string) => void;
   addPartner: (partner: Omit<Partner, 'id' | 'createdAt'>) => Partner;
   updatePartner: (partnerId: string, updates: Partial<Omit<Partner, 'id' | 'createdAt'>>) => Partner;
   deletePartner: (partnerId: string) => void;
@@ -5152,6 +5153,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // 4. Écriture comptable dans le journal (Sortie de caisse réelle pour achat de devise)
     const newOp: LedgerEntry = {
       id: `${isGoldCurrency ? 'op-gcurbuy' : 'op-curbuy'}-${Date.now()}`,
+      reference: isGoldCurrency ? newCurMovement.id : undefined,
       title: `${isGoldCurrency ? 'Achat devise d’or' : 'Achat devise'} · +${amount.toLocaleString('fr-FR')} ${currency}`,
       subtitle:
         effectivePaidXaf > 0
@@ -5319,6 +5321,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // 4. Écriture comptable dans le journal (Entrée de caisse réelle pour vente de devise)
     const newOp: LedgerEntry = {
       id: `${isGoldCurrency ? 'op-gcursell' : 'op-cursell'}-${Date.now()}`,
+      reference: isGoldCurrency ? newCurMovement.id : undefined,
       title: `${isGoldCurrency ? 'Vente devise d’or' : 'Vente devise'} · -${amount.toLocaleString('fr-FR')} ${currency}`,
       subtitle:
         effectivePaidXaf > 0
@@ -5422,6 +5425,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const contactName = mov.contact || 'Contact';
     const paymentOp: LedgerEntry = {
       id: `op-${targetWallet === 'gold_currency' ? 'gcurpay' : 'curpay'}-${Date.now()}`,
+      reference: targetWallet === 'gold_currency' ? movementId : undefined,
       title: isSale
         ? `Vente devise · Encaissement crédit (${mov.currency})`
         : `Achat devise · Règlement crédit (${mov.currency})`,
@@ -5440,6 +5444,224 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     FirebaseSyncService.saveOperation(paymentOp);
 
     return updatedMovement;
+  };
+
+  const deleteGoldCurrencyMovement = (movementId: string) => {
+    if (currentRole !== 'ADMIN') {
+      throw new Error('Seul un administrateur peut supprimer un mouvement de Devise d’or.');
+    }
+
+    const movement = goldCurrencyMovements.find((item) => item.id === movementId);
+    if (!movement) {
+      throw new Error('Mouvement de Devise d’or introuvable.');
+    }
+
+    const movementType = movement.type.toLowerCase();
+    const isPurchase = movementType.startsWith('achat');
+    const isSale = movementType.startsWith('vente devise');
+    const isSaleAdvance = movement.type === 'Encaissement vente or';
+    const isTransfer = movement.type === 'Transfert vers solde physique';
+
+    let updatedSale: SaleRecord | undefined;
+    if (isSaleAdvance) {
+      const sale = saleRecords.find(
+        (item) => item.reference === movement.referenceId
+      );
+      if (!sale) {
+        throw new Error('La vente liée à cet encaissement est introuvable; le mouvement n’a pas été supprimé.');
+      }
+
+      const label = movement.label.split(' · Vente ')[0];
+      const matchingAdvances = sale.advances.filter((advance) => {
+        const currency = advance.currency || 'USD';
+        const amount =
+          currency === 'AED'
+            ? advance.amountAed ?? advance.amountUsd * USD_TO_AED_RATE
+            : advance.amountUsd;
+        return (
+          currency === movement.currency &&
+          Math.abs(amount - movement.amount) < 0.01 &&
+          (!label || advance.label === label)
+        );
+      });
+      if (matchingAdvances.length !== 1) {
+        throw new Error(
+          'Impossible d’identifier avec certitude l’acompte correspondant dans la vente; le mouvement n’a pas été supprimé.'
+        );
+      }
+
+      const remainingAdvances = sale.advances.filter(
+        (advance) => advance.id !== matchingAdvances[0].id
+      );
+      const totalAdvancesUsd = remainingAdvances.reduce(
+        (sum, advance) => sum + advance.amountUsd,
+        0
+      );
+      const totalWithdrawUsd = parseFloat(
+        (sale.totalChargesUsd + totalAdvancesUsd).toFixed(2)
+      );
+      const balanceRemainingUsd = Math.max(
+        0,
+        parseFloat((sale.grossRevenueUsd - totalWithdrawUsd).toFixed(2))
+      );
+      const usdToAedRate = sale.usdToAedRate ?? USD_TO_AED_RATE;
+      const usdToXafRate = sale.usdToXafRate ?? 0;
+      updatedSale = {
+        ...sale,
+        advances: remainingAdvances,
+        totalAdvancesUsd,
+        totalAdvancesAed: parseFloat((totalAdvancesUsd * usdToAedRate).toFixed(2)),
+        totalWithdrawUsd,
+        totalWithdrawAed: parseFloat((totalWithdrawUsd * usdToAedRate).toFixed(2)),
+        totalWithdrawXaf: Math.round(totalWithdrawUsd * usdToXafRate),
+        balanceRemainingUsd,
+        balanceRemainingAed: parseFloat((balanceRemainingUsd * usdToAedRate).toFixed(2)),
+        balanceRemainingXaf: Math.round(balanceRemainingUsd * usdToXafRate),
+        status: balanceRemainingUsd <= 0.01 ? 'settled' : 'partially_paid',
+      };
+    }
+
+    let pairedTransfer: CurrencyStockMovement | undefined;
+    if (isTransfer) {
+      const matchingTransfers = currencyStockMovements.filter(
+        (item) =>
+          item.type === 'Approvisionnement depuis Devise d’or' &&
+          item.currency === movement.currency &&
+          Math.abs(item.amount + movement.amount) < 0.01 &&
+          item.date === movement.date &&
+          item.label === movement.label
+      );
+      if (matchingTransfers.length !== 1) {
+        throw new Error(
+          'Impossible d’identifier avec certitude le transfert physique lié; le mouvement n’a pas été supprimé.'
+        );
+      }
+      pairedTransfer = matchingTransfers[0];
+    }
+
+    const linkedOperationIds = new Set<string>();
+    if (isPurchase || isSale) {
+      const primaryPrefix = isSale ? 'op-gcursell-' : 'op-gcurbuy-';
+      const primaryMatches = operations.filter(
+        (operation) =>
+          operation.id.startsWith(primaryPrefix) &&
+          (operation.reference === movement.id ||
+            operation.createdAt === movement.date)
+      );
+      if (primaryMatches.length > 1) {
+        throw new Error(
+          'Plusieurs écritures comptables correspondent à ce mouvement; il n’a pas été supprimé.'
+        );
+      }
+      primaryMatches.forEach((operation) => linkedOperationIds.add(operation.id));
+
+      const referencedPaymentOperations = operations.filter(
+        (operation) =>
+          operation.id.startsWith('op-gcurpay-') &&
+          operation.reference === movement.id
+      );
+      if (referencedPaymentOperations.length > 0) {
+        referencedPaymentOperations.forEach((operation) =>
+          linkedOperationIds.add(operation.id)
+        );
+      } else {
+        for (const payment of movement.payments ?? []) {
+          const paymentMatches = operations.filter(
+            (operation) =>
+              operation.id.startsWith('op-gcurpay-') &&
+              operation.createdAt === payment.paidAt &&
+              operation.amount === payment.amountXaf &&
+              operation.account === payment.account
+          );
+          if (paymentMatches.length > 1) {
+            throw new Error(
+              'Plusieurs écritures de règlement correspondent à ce mouvement; il n’a pas été supprimé.'
+            );
+          }
+          paymentMatches.forEach((operation) => linkedOperationIds.add(operation.id));
+        }
+      }
+    }
+
+    const nextGoldCurrencyBalances = {
+      ...goldCurrencyBalances,
+      [movement.currency]: parseFloat(
+        ((goldCurrencyBalances[movement.currency] ?? 0) - movement.amount).toFixed(4)
+      ),
+    };
+    const nextGoldCurrencyMovements = goldCurrencyMovements.filter(
+      (item) => item.id !== movement.id
+    );
+    const nextCurrencyBalances = pairedTransfer
+      ? {
+          ...currencyBalances,
+          [movement.currency]: parseFloat(
+            ((currencyBalances[movement.currency] ?? 0) - pairedTransfer.amount).toFixed(4)
+          ),
+        }
+      : currencyBalances;
+    const nextCurrencyStockMovements = pairedTransfer
+      ? currencyStockMovements.filter((item) => item.id !== pairedTransfer.id)
+      : currencyStockMovements;
+
+    let nextBankBalances = bankBalances;
+    if (isPurchase || isSale) {
+      const payments =
+        movement.payments && movement.payments.length > 0
+          ? movement.payments
+          : [
+              {
+                amountXaf:
+                  movement.paidXaf ??
+                  (movement.isCredit ? 0 : movement.totalXaf ?? 0),
+                paidAt: movement.date,
+                account: movement.account || 'Caisse (espèces)',
+              },
+            ];
+      nextBankBalances = { ...bankBalances };
+      payments.forEach((payment) => {
+        const amountXaf = payment.amountXaf;
+        if (amountXaf <= 0) return;
+        const account = payment.account || movement.account || 'Caisse (espèces)';
+        const currentBalance = nextBankBalances[account] ?? 0;
+        nextBankBalances[account] =
+          currentBalance + (isPurchase ? amountXaf : -amountXaf);
+      });
+    }
+
+    setGoldCurrencyBalances(nextGoldCurrencyBalances);
+    setGoldCurrencyMovements(nextGoldCurrencyMovements);
+    if (pairedTransfer) {
+      setCurrencyBalances(nextCurrencyBalances);
+      setCurrencyStockMovements(nextCurrencyStockMovements);
+    }
+    FirebaseSyncService.saveCurrencyState({
+      goldCurrencyBalances: nextGoldCurrencyBalances,
+      goldCurrencyMovements: nextGoldCurrencyMovements,
+      ...(pairedTransfer
+        ? {
+            currencyBalances: nextCurrencyBalances,
+            currencyStockMovements: nextCurrencyStockMovements,
+          }
+        : {}),
+    });
+
+    if (isPurchase || isSale) {
+      setBankBalances(nextBankBalances);
+      FirebaseSyncService.saveBankBalances(nextBankBalances);
+    }
+    if (linkedOperationIds.size > 0) {
+      setOperations((previous) =>
+        previous.filter((operation) => !linkedOperationIds.has(operation.id))
+      );
+      linkedOperationIds.forEach((id) => FirebaseSyncService.deleteOperation(id));
+    }
+    if (updatedSale) {
+      setSaleRecords((previous) =>
+        previous.map((sale) => (sale.id === updatedSale?.id ? updatedSale : sale))
+      );
+      FirebaseSyncService.saveFullSaleRecord(updatedSale);
+    }
   };
 
   const addPartner = (partnerData: Omit<Partner, 'id' | 'createdAt'>): Partner => {
@@ -6960,6 +7182,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         buyCurrency,
         sellCurrency,
         addCurrencyMovementPayment,
+        deleteGoldCurrencyMovement,
         addPartner,
         updatePartner,
         deletePartner,

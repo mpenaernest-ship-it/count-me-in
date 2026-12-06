@@ -100,6 +100,9 @@ export const StockScreen: React.FC<{
 
   // Success notifications
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
+  const [goldMovementToDelete, setGoldMovementToDelete] =
+    useState<CurrencyStockMovement | null>(null);
+  const [deleteGoldMovementError, setDeleteGoldMovementError] = useState<string | null>(null);
 
   // Currency movements filter
   const [curMovFilter, setCurMovFilter] = useState<
@@ -392,6 +395,21 @@ export const StockScreen: React.FC<{
       setTimeout(() => setSuccessBanner(null), 6000);
     } catch (err: unknown) {
       setSellError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteGoldCurrencyMovement = () => {
+    if (!goldMovementToDelete) return;
+    try {
+      store.deleteGoldCurrencyMovement(goldMovementToDelete.id);
+      setGoldMovementToDelete(null);
+      setDeleteGoldMovementError(null);
+      setSuccessBanner('Mouvement supprimé et soldes associés mis à jour.');
+      setTimeout(() => setSuccessBanner(null), 6000);
+    } catch (error) {
+      setDeleteGoldMovementError(
+        error instanceof Error ? error.message : 'La suppression du mouvement a échoué.'
+      );
     }
   };
 
@@ -1340,23 +1358,44 @@ export const StockScreen: React.FC<{
                                   {mov.contact || mov.label || '—'}
                                 </td>
                                 <td className="py-3 px-3 text-right">
-                                  {remXaf > 0 ? (
-                                    canSettleInCaisse ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => redirectCreditToCaisse(mov)}
-                                        className="px-2.5 py-1 rounded-lg bg-[#192A24] hover:bg-[#253D34] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
-                                      >
-                                        {isSell ? 'Encaisser en Caisse' : 'Régler en Caisse'}
-                                      </button>
-                                    ) : (
-                                      <span className="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-bold whitespace-nowrap">
-                                        {isSell ? 'À encaisser en Caisse' : 'À régler en Caisse'}
-                                      </span>
-                                    )
-                                  ) : (
-                                    <span className="text-[11px] text-gray-400">—</span>
-                                  )}
+                                  <div className="flex flex-col items-end gap-1.5">
+                                    {remXaf > 0 &&
+                                      (canSettleInCaisse ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => redirectCreditToCaisse(mov)}
+                                          className="px-2.5 py-1 rounded-lg bg-[#192A24] hover:bg-[#253D34] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                                        >
+                                          {isSell ? 'Encaisser en Caisse' : 'Régler en Caisse'}
+                                        </button>
+                                      ) : (
+                                        <span className="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-bold whitespace-nowrap">
+                                          {isSell ? 'À encaisser en Caisse' : 'À régler en Caisse'}
+                                        </span>
+                                      ))}
+                                    <button
+                                      type="button"
+                                      disabled={store.currentRole !== 'ADMIN'}
+                                      title={
+                                        store.currentRole === 'ADMIN'
+                                          ? 'Supprimer ce mouvement'
+                                          : 'Réservé aux administrateurs'
+                                      }
+                                      onClick={() => {
+                                        if (store.currentRole !== 'ADMIN') return;
+                                        setDeleteGoldMovementError(null);
+                                        setGoldMovementToDelete(mov);
+                                      }}
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap ${
+                                        store.currentRole === 'ADMIN'
+                                          ? 'bg-red-50 hover:bg-red-100 border-red-200 text-red-700 cursor-pointer'
+                                          : 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed'
+                                      }`}
+                                    >
+                                      <Trash2 size={12} />
+                                      Supprimer
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -2624,6 +2663,56 @@ export const StockScreen: React.FC<{
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(goldMovementToDelete)}
+        onClose={() => {
+          setGoldMovementToDelete(null);
+          setDeleteGoldMovementError(null);
+        }}
+        title="Supprimer ce mouvement ?"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          {deleteGoldMovementError && (
+            <div className="p-3 rounded-lg bg-red-50 text-red-700 text-xs font-bold">
+              {deleteGoldMovementError}
+            </div>
+          )}
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-1">
+            <p className="font-bold">
+              {goldMovementToDelete?.type} ·{' '}
+              {goldMovementToDelete
+                ? `${formatNumber(goldMovementToDelete.amount, 2)} ${goldMovementToDelete.currency}`
+                : ''}
+            </p>
+            <p>
+              La suppression annulera l’impact sur les soldes et les écritures liées. Pour un
+              encaissement de vente d’or, l’acompte correspondant sera aussi retiré de la vente.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setGoldMovementToDelete(null);
+                setDeleteGoldMovementError(null);
+              }}
+              className="px-4 py-2 rounded-xl text-xs font-bold border border-gray-200"
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              onClick={handleDeleteGoldCurrencyMovement}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white"
+            >
+              <Trash2 size={14} />
+              Supprimer et contrepasser
+            </button>
+          </div>
+        </div>
       </Modal>
 
     </div>
