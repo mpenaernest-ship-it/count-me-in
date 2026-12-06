@@ -92,6 +92,20 @@ export interface Contact {
   archived?: boolean;
 }
 
+export interface CashDeletionRecord {
+  id: string;
+  action: 'operation' | 'source_account' | 'purchase' | 'sale' | 'currency_movement' | 'loan';
+  recordId: string;
+  label: string;
+  deletedAt: string;
+  deletedBy: string;
+  date?: string;
+  account?: string;
+  amount?: number;
+  currency?: string;
+  details?: string;
+}
+
 export interface ClientTransferDetails {
   fromAccount: string;
   clientName: string;

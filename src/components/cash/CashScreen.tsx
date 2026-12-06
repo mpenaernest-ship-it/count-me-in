@@ -35,6 +35,7 @@ import {
   Trash2,
   ShieldAlert,
   MessageSquare,
+  History,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppContext';
 import { AppPanel, PageHeading, SectionHeading, Modal } from '../common/UIComponents';
@@ -145,6 +146,9 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const [caisseOpexCategory, setCaisseOpexCategory] = useState<string>('Dépense courante');
   const [caisseFeedback, setCaisseFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [isResetCaisseConfirmOpen, setIsResetCaisseConfirmOpen] = useState(false);
+  const [isDeletionHistoryOpen, setIsDeletionHistoryOpen] = useState(false);
+  const [isCashBalanceDetailsOpen, setIsCashBalanceDetailsOpen] = useState(false);
+  const [deletionHistoryQuery, setDeletionHistoryQuery] = useState('');
   const [isOpeningBalanceModalOpen, setIsOpeningBalanceModalOpen] = useState(false);
   const [openingBalanceInput, setOpeningBalanceInput] = useState('');
   const [openingBalanceError, setOpeningBalanceError] = useState<string | null>(null);
@@ -1830,7 +1834,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const handleDeleteEditingOp = () => {
     if (!editingOp || !isAdmin) return;
     try {
-      store.deleteOperation(editingOp.id);
+      store.deleteOperation(editingOp.id, true);
       setEditingOp(null);
       setConfirmDeleteEditingOp(false);
     } catch (err: unknown) {
@@ -1919,6 +1923,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         reference: deletingSourceAccount.reference,
         name: deletedName,
         mode: sourceDeleteMode,
+        auditInCash: true,
       });
       if (caisseContact.trim().toLowerCase() === deletedName.trim().toLowerCase()) {
         setCaisseContact('');
@@ -2335,6 +2340,45 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     knownAccountNames,
     cashAccountName,
   ]);
+
+  const cashBalanceOperationLines = useMemo(() => {
+    const lines = store.operations.flatMap((op) => {
+      if (op.isCompensation) return [];
+      const classified = classifyOperationForAccount(op, caisseSourceAccount);
+      if (!classified) return [];
+      const delta = classified.side === 'DEPOT' ? op.amount : -op.amount;
+      return [
+        {
+          id: op.id,
+          date: op.date,
+          sortTime: parseLedgerDate(op.date, op.createdAt).getTime(),
+          type: classified.side,
+          label: op.title,
+          motif: classified.motif,
+          amount: op.amount,
+          delta,
+          isOpex: classified.isOpex,
+        },
+      ];
+    });
+    lines.sort((a, b) => a.sortTime - b.sortTime);
+    let runningBalance = 0;
+    return lines.map((line) => ({
+      ...line,
+      runningBalance: (runningBalance += line.delta),
+    }));
+  }, [store.operations, caisseSourceAccount, knownAccountNames, cashAccountName]);
+  const cashBalanceOperationTotals = useMemo(() => {
+    const deposits = cashBalanceOperationLines
+      .filter((line) => line.type === 'DEPOT')
+      .reduce((sum, line) => sum + line.amount, 0);
+    const withdrawals = cashBalanceOperationLines
+      .filter((line) => line.type === 'RETRAIT')
+      .reduce((sum, line) => sum + line.amount, 0);
+    return { deposits, withdrawals, net: deposits - withdrawals };
+  }, [cashBalanceOperationLines]);
+  const cashBalanceReconciliationDifference =
+    (store.bankBalances[caisseSourceAccount] ?? 0) - cashBalanceOperationTotals.net;
 
   interface UnifiedHistoryItem {
     id: string;
@@ -2763,6 +2807,24 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     (op) => op.isDeposit && (op.isTransfer || op.depositDetails || op.title.toLowerCase().includes('versement caisse'))
   );
   const allDepositsHistory = store.operations.filter((op) => op.isDeposit);
+  const filteredCashDeletionHistory = useMemo(() => {
+    const query = deletionHistoryQuery.trim().toLowerCase();
+    return [...store.cashDeletionHistory]
+      .sort((a, b) => b.deletedAt.localeCompare(a.deletedAt))
+      .filter((record) => {
+        if (!query) return true;
+        return [
+          record.label,
+          record.recordId,
+          record.deletedBy,
+          record.action,
+          record.account,
+          record.details,
+        ]
+          .filter(Boolean)
+          .some((value) => value?.toLowerCase().includes(query) ?? false);
+      });
+  }, [store.cashDeletionHistory, deletionHistoryQuery]);
 
   // Classification chronologique de tous les flux qui touchent la Caisse
   interface CaisseFlowItem {
@@ -3114,6 +3176,17 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                 >
                   <RotateCcw size={13} />
                   <span>Remettre la caisse à zéro</span>
+                </button>
+              )}
+              {isAdmin && canDepotRetrait && (
+                <button
+                  type="button"
+                  onClick={() => setIsDeletionHistoryOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E8D8BE] bg-white text-[11px] font-bold text-[#192A24] transition-colors hover:bg-[#FAF8F3]"
+                  title="Consulter les suppressions effectuées dans Caisse"
+                >
+                  <History size={13} />
+                  <span>Historique des suppressions ({store.cashDeletionHistory.length})</span>
                 </button>
               )}
               <button
@@ -3889,6 +3962,16 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                       )}{' '}
                       F
                     </div>
+                    {!apercuLedger.hasContactFilter && (
+                      <button
+                      type="button"
+                      onClick={() => setIsCashBalanceDetailsOpen(true)}
+                      className="mt-1 text-[10px] font-bold text-[#966308] underline underline-offset-2 hover:text-[#192A24]"
+                      aria-label={`Afficher les opérations qui composent le solde de ${caisseSourceAccount}`}
+                      >
+                      Voir les opérations du solde
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -6186,6 +6269,170 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       )}
 
       <Modal
+        isOpen={isCashBalanceDetailsOpen}
+        onClose={() => setIsCashBalanceDetailsOpen(false)}
+        title={`Opérations du solde · ${caisseSourceAccount}`}
+        maxWidth="max-w-6xl"
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-[#E8D8BE] bg-[#FAF8F3] p-3">
+              <div className="text-[10px] font-bold uppercase text-[#7D8176]">Solde actuel enregistré</div>
+              <div className="mt-1 font-mono text-lg font-black text-[#192A24]">
+                {formatMoney(store.bankBalances[caisseSourceAccount] ?? 0)} F
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E8D8BE] bg-white p-3">
+              <div className="text-[10px] font-bold uppercase text-[#7D8176]">Dépôts − retraits listés</div>
+              <div className="mt-1 font-mono text-lg font-black text-[#192A24]">
+                {formatMoney(cashBalanceOperationTotals.net)} F
+              </div>
+              <div className="mt-1 text-[10px] text-[#7D8176]">
+                {formatMoney(cashBalanceOperationTotals.deposits)} − {formatMoney(cashBalanceOperationTotals.withdrawals)} F
+              </div>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+              <div className="text-[10px] font-bold uppercase text-amber-800">Écart à réconcilier</div>
+              <div className="mt-1 font-mono text-lg font-black text-amber-950">
+                {cashBalanceReconciliationDifference > 0 ? '+' : ''}
+                {formatMoney(cashBalanceReconciliationDifference)} F
+              </div>
+            </div>
+          </div>
+          <p className="rounded-lg bg-[#FAF8F3] px-3 py-2 text-xs text-[#58615A]">
+            Le cumul ci-dessous part de 0 F et additionne les dépôts puis soustrait les retraits classés pour ce compte.
+            L’écart compare ce cumul au solde enregistré; ce n’est pas une opération unique.
+          </p>
+          {cashBalanceOperationLines.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#E8D8BE] bg-[#FAF8F3] p-8 text-center text-sm text-[#7D8176]">
+              Aucune opération de caisse n’est enregistrée pour ce compte.
+            </div>
+          ) : (
+            <div className="max-h-[55vh] overflow-auto rounded-xl border border-[#E8D8BE]">
+              <table className="w-full min-w-[800px] text-left text-xs">
+                <thead className="sticky top-0 bg-[#FAF8F3] text-[10px] uppercase tracking-wide text-[#7D8176]">
+                  <tr>
+                    <th className="px-3 py-2.5">Date</th>
+                    <th className="px-3 py-2.5">Type</th>
+                    <th className="px-3 py-2.5">Opération / motif</th>
+                    <th className="px-3 py-2.5 text-right">Impact</th>
+                    <th className="px-3 py-2.5 text-right">Cumul après opération</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1E8D8] bg-white">
+                  {cashBalanceOperationLines.map((line) => (
+                    <tr key={line.id} className="align-top hover:bg-[#FFFDF9]">
+                      <td className="whitespace-nowrap px-3 py-2.5 text-[#7D8176]">{line.date}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-[#192A24]">
+                        {line.type === 'DEPOT' ? 'Dépôt' : line.isOpex ? 'Retrait OPEX' : 'Retrait'}
+                      </td>
+                      <td className="max-w-[420px] px-3 py-2.5">
+                        <div className="font-semibold text-[#192A24]">{line.label}</div>
+                        <div className="mt-0.5 text-[10px] text-[#7D8176]">{line.motif}</div>
+                      </td>
+                      <td
+                        className={`whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums font-bold ${
+                          line.delta >= 0 ? 'text-emerald-700' : 'text-red-700'
+                        }`}
+                      >
+                        {line.delta > 0 ? '+' : line.delta < 0 ? '−' : ''}
+                        {formatMoney(Math.abs(line.delta))} F
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums text-[#192A24]">
+                        {formatMoney(line.runningBalance)} F
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {isAdmin && (
+        <Modal
+          isOpen={isDeletionHistoryOpen}
+          onClose={() => setIsDeletionHistoryOpen(false)}
+          title="Historique des suppressions · Caisse"
+          maxWidth="max-w-6xl"
+        >
+          <div className="space-y-4">
+            <input
+              type="search"
+              value={deletionHistoryQuery}
+              onChange={(event) => setDeletionHistoryQuery(event.target.value)}
+              placeholder="Rechercher par élément, référence, compte ou utilisateur…"
+              aria-label="Rechercher dans l’historique des suppressions"
+              className="w-full rounded-xl border border-[#E8D8BE] bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D39725]/40"
+            />
+            {filteredCashDeletionHistory.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#E8D8BE] bg-[#FAF8F3] p-8 text-center text-sm text-[#7D8176]">
+                {store.cashDeletionHistory.length === 0
+                  ? 'Aucune suppression enregistrée.'
+                  : 'Aucun résultat pour cette recherche.'}
+              </div>
+            ) : (
+              <div className="max-h-[65vh] overflow-auto rounded-xl border border-[#E8D8BE]">
+                <table className="w-full min-w-[900px] text-left text-xs">
+                  <thead className="sticky top-0 bg-[#FAF8F3] text-[10px] uppercase tracking-wide text-[#7D8176]">
+                    <tr>
+                      <th className="px-3 py-2.5">Suppression le</th>
+                      <th className="px-3 py-2.5">Type</th>
+                      <th className="px-3 py-2.5">Élément supprimé</th>
+                      <th className="px-3 py-2.5">Date opération</th>
+                      <th className="px-3 py-2.5 text-right">Montant</th>
+                      <th className="px-3 py-2.5">Compte</th>
+                      <th className="px-3 py-2.5">Supprimé par</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#F1E8D8] bg-white">
+                    {filteredCashDeletionHistory.map((record) => {
+                      const actionLabel = {
+                        operation: 'Opération caisse',
+                        source_account: 'Compte source',
+                        purchase: 'Achat',
+                        sale: 'Vente',
+                        currency_movement: 'Mouvement devise',
+                        loan: 'Prêt',
+                      }[record.action];
+                      return (
+                        <tr key={record.id} className="align-top hover:bg-[#FFFDF9]">
+                          <td className="whitespace-nowrap px-3 py-2.5 text-[#7D8176]">
+                            {new Date(record.deletedAt).toLocaleString('fr-FR')}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-[#192A24]">
+                            {actionLabel}
+                          </td>
+                          <td className="max-w-[320px] px-3 py-2.5">
+                            <div className="font-semibold text-[#192A24]">{record.label}</div>
+                            <div className="mt-0.5 break-all text-[10px] text-[#7D8176]">
+                              {record.recordId}
+                              {record.details ? ` · ${record.details}` : ''}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-[#7D8176]">
+                            {record.date || '—'}
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums text-[#192A24]">
+                            {record.amount === undefined
+                              ? '—'
+                              : `${formatNumber(record.amount)} ${record.currency || ''}`}
+                          </td>
+                          <td className="px-3 py-2.5 text-[#7D8176]">{record.account || '—'}</td>
+                          <td className="px-3 py-2.5 font-medium text-[#192A24]">{record.deletedBy}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
+
+      <Modal
         isOpen={isResetCaisseConfirmOpen}
         onClose={() => setIsResetCaisseConfirmOpen(false)}
         title="Remettre la caisse à zéro ?"
@@ -6711,7 +6958,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                               type="button"
                               onClick={() => {
                                 try {
-                                  store.deleteOperation(op.id);
+                                  store.deleteOperation(op.id, true);
                                   setConfirmDeleteLinkedOpId(null);
                                 } catch (err: unknown) {
                                   setSourceEditError(

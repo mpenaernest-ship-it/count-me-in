@@ -759,7 +759,7 @@ export const SalesScreen: React.FC<{ onExit?: () => void }> = ({ onExit }) => {
   const store = useAppStore();
   const canSalesPurchases = store.canAccessService(2, 'sales.purchases');
   const canSalesNew = store.canAccessService(2, 'sales.new_sale');
-  const canSettleInCaisse = store.canAccessService(1, 'cash.depot_retrait');
+  const canCollectGoldSaleInCurrency = store.canAccessService(3, 'currency.history');
   const canSalesHistory = store.canAccessService(2, 'sales.history');
   const allowedSalesTabs: Array<'purchases' | 'new_sale' | 'history'> = [
     ...(canSalesPurchases ? (['purchases'] as const) : []),
@@ -1020,6 +1020,12 @@ export const SalesScreen: React.FC<{ onExit?: () => void }> = ({ onExit }) => {
 
   // Modals
   const [viewingSale, setViewingSale] = useState<SaleRecord | null>(null);
+  const [collectingSaleCurrency, setCollectingSaleCurrency] = useState<SaleRecord | null>(null);
+  const [saleAdvanceCurrency, setSaleAdvanceCurrency] = useState<'USD' | 'AED'>('USD');
+  const [saleAdvanceAmount, setSaleAdvanceAmount] = useState('');
+  const [saleAdvanceDate, setSaleAdvanceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [saleAdvanceNote, setSaleAdvanceNote] = useState('');
+  const [saleAdvanceError, setSaleAdvanceError] = useState<string | null>(null);
   const [postMeltWeight, setPostMeltWeight] = useState(
     () => localStorage.getItem('cg_sales_purchase_sheet_post_melt_weight') || ''
   );
@@ -1287,6 +1293,7 @@ export const SalesScreen: React.FC<{ onExit?: () => void }> = ({ onExit }) => {
           quantityGrams: row.manualWeightOverride || i > 0 ? row.quantityGrams : totalPureWeight24k > 0 ? totalPureWeight24k.toFixed(3) : '',
           ounces: row.manualWeightOverride || i > 0 ? row.ounces : totalPureOz > 0 ? totalPureOz.toFixed(3) : '',
         };
+        //retrouver le calcul de la caisse
 
         if (field === 'date') {
           next.date = value;
@@ -2027,16 +2034,47 @@ export const SalesScreen: React.FC<{ onExit?: () => void }> = ({ onExit }) => {
     }
   };
 
-  const redirectSaleToCaisse = (sale: SaleRecord) => {
-    const rate = sale.usdToXafRate && sale.usdToXafRate > 0 ? sale.usdToXafRate : 600;
-    const remXaf = sale.balanceRemainingXaf ?? Math.round((sale.balanceRemainingUsd || 0) * rate);
-    store.openCashForPayment({
-      contactName: sale.clientName,
-      targetKey: `gold_sale:${sale.id}`,
-      direction: 'collect_in',
-      amountXaf: remXaf > 0 ? remXaf : undefined,
-      note: `Encaissement vente or ${sale.reference}`,
-    });
+  const openSaleCurrencyCollection = (sale: SaleRecord) => {
+    setCollectingSaleCurrency(sale);
+    setSaleAdvanceCurrency('USD');
+    setSaleAdvanceAmount(sale.balanceRemainingUsd.toFixed(2));
+    setSaleAdvanceDate(new Date().toISOString().slice(0, 10));
+    setSaleAdvanceNote('');
+    setSaleAdvanceError(null);
+  };
+
+  const handleSaleCurrencyCollection = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!collectingSaleCurrency) return;
+
+    const normalizedAmount = saleAdvanceAmount.trim().replace(/\s/g, '').replace(',', '.');
+    const enteredAmount = Number(normalizedAmount);
+    if (!normalizedAmount || !Number.isFinite(enteredAmount) || enteredAmount <= 0) {
+      setSaleAdvanceError('Saisissez un montant en devise supérieur à zéro.');
+      return;
+    }
+
+    const amountUsd = saleAdvanceCurrency === 'AED'
+      ? enteredAmount / USD_TO_AED_RATE
+      : enteredAmount;
+    try {
+      const updatedSale = store.addSaleAdvance(collectingSaleCurrency.id, {
+        date: saleAdvanceDate,
+        label: `Encaissement vente or ${collectingSaleCurrency.reference}`,
+        amountUsd: parseFloat(amountUsd.toFixed(2)),
+        amountAed: saleAdvanceCurrency === 'AED'
+          ? enteredAmount
+          : parseFloat((amountUsd * USD_TO_AED_RATE).toFixed(2)),
+        currency: saleAdvanceCurrency,
+        account: 'Devise d’or',
+        note: saleAdvanceNote.trim() || undefined,
+      });
+      setCollectingSaleCurrency(null);
+      setViewingSale(updatedSale);
+      setSaleAdvanceError(null);
+    } catch (error) {
+      setSaleAdvanceError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   // Total KPIs in history
@@ -3961,16 +3999,16 @@ export const SalesScreen: React.FC<{ onExit?: () => void }> = ({ onExit }) => {
                         </td>
                         <td className="py-3.5 px-4 text-right font-sans space-x-1.5 whitespace-nowrap">
                           {sale.balanceRemainingUsd > 0.01 &&
-                            (canSettleInCaisse ? (
+                           (canCollectGoldSaleInCurrency ? (
                               <button
-                                onClick={() => redirectSaleToCaisse(sale)}
+                               onClick={() => openSaleCurrencyCollection(sale)}
                                 className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold cursor-pointer"
                               >
-                                Encaisser en Caisse
+                               Encaisser en devise
                               </button>
                             ) : (
                               <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
-                                À encaisser en Caisse
+                               À encaisser en devise
                               </span>
                             ))}
                           <button
@@ -4044,20 +4082,126 @@ export const SalesScreen: React.FC<{ onExit?: () => void }> = ({ onExit }) => {
               setViewingSale(updatedSale);
               return updatedSale;
             }}
+            onSaveSettlementLines={(saleId, updates) => {
+              const updatedSale = store.updateSaleSettlementLines(saleId, updates);
+              setViewingSale(updatedSale);
+              return updatedSale;
+            }}
             onSavePurchaseCost={(saleId, purchaseCostXaf) => {
               const updatedSale = store.updateSalePurchaseCost(saleId, purchaseCostXaf);
               setViewingSale(updatedSale);
               return updatedSale;
             }}
             onAddAdvance={
-              canSettleInCaisse
+              canCollectGoldSaleInCurrency
                 ? (sale) => {
                     setViewingSale(null);
-                    redirectSaleToCaisse(sale);
+                    openSaleCurrencyCollection(sale);
                   }
                 : undefined
             }
           />
+        </Modal>
+      )}
+      {collectingSaleCurrency && (
+        <Modal
+          isOpen={Boolean(collectingSaleCurrency)}
+          onClose={() => setCollectingSaleCurrency(null)}
+          title={`Encaisser en devise · ${collectingSaleCurrency.reference}`}
+          maxWidth="max-w-md"
+        >
+          <form onSubmit={handleSaleCurrencyCollection} className="space-y-4 p-1">
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
+              Le paiement sera ajouté au stock <strong>Devise d’or</strong>. Aucun dépôt en caisse FCFA ne sera créé.
+              <div className="mt-1 font-bold">
+                Solde restant : ${formatNumber(collectingSaleCurrency.balanceRemainingUsd, 2)} USD
+                {' · '}
+                {formatMoney(collectingSaleCurrency.balanceRemainingXaf ?? Math.round(
+                  collectingSaleCurrency.balanceRemainingUsd * (collectingSaleCurrency.usdToXafRate || 0)
+                ))} FCFA
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="text-xs font-semibold text-gray-700">
+                Devise reçue
+                <select
+                  value={saleAdvanceCurrency}
+                  onChange={(event) => {
+                    const nextCurrency = event.target.value as 'USD' | 'AED';
+                    const currentAmount = parseCellDecimal(saleAdvanceAmount);
+                    const amountUsd = saleAdvanceCurrency === 'AED'
+                      ? currentAmount / USD_TO_AED_RATE
+                      : currentAmount;
+                    setSaleAdvanceCurrency(nextCurrency);
+                    setSaleAdvanceAmount(
+                      nextCurrency === 'AED'
+                        ? (amountUsd * USD_TO_AED_RATE).toFixed(2)
+                        : amountUsd.toFixed(2)
+                    );
+                  }}
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="USD">USD — Dollar américain</option>
+                  <option value="AED">AED — Dirham des Émirats</option>
+                </select>
+              </label>
+              <label className="text-xs font-semibold text-gray-700">
+                Montant reçu
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={saleAdvanceAmount}
+                  onChange={(event) => setSaleAdvanceAmount(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-right font-mono text-sm"
+                  aria-label={`Montant reçu en ${saleAdvanceCurrency}`}
+                  required
+                />
+              </label>
+              <label className="text-xs font-semibold text-gray-700">
+                Date d’encaissement
+                <input
+                  type="date"
+                  value={saleAdvanceDate}
+                  onChange={(event) => setSaleAdvanceDate(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                  required
+                />
+              </label>
+              <label className="text-xs font-semibold text-gray-700">
+                Note (facultative)
+                <input
+                  type="text"
+                  value={saleAdvanceNote}
+                  onChange={(event) => setSaleAdvanceNote(event.target.value)}
+                  placeholder="Référence ou précision"
+                  className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm"
+                />
+              </label>
+            </div>
+
+            {saleAdvanceError && (
+              <p role="alert" className="text-xs font-semibold text-red-700">
+                {saleAdvanceError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCollectingSaleCurrency(null)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-bold text-gray-700 hover:bg-gray-100"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800"
+              >
+                Enregistrer l’encaissement
+              </button>
+            </div>
+          </form>
         </Modal>
       )}
     </div>

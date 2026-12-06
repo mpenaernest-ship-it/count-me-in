@@ -119,6 +119,24 @@ service cloud.firestore {
       return docId is string && docId.size() <= 128 && docId.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    match /cash_deletion_history/{recordId} {
+      allow get, list: if hasRole(['ADMIN']);
+      allow create: if isValidDocId(recordId)
+        && hasRole(['ADMIN'])
+        && request.resource.data.id == recordId
+        && request.resource.data.action in [
+          'operation', 'source_account', 'purchase', 'sale', 'currency_movement', 'loan'
+        ]
+        && request.resource.data.recordId is string
+        && request.resource.data.recordId.size() <= 256
+        && request.resource.data.label is string
+        && request.resource.data.label.size() <= 500
+        && request.resource.data.deletedAt is string
+        && request.resource.data.deletedBy is string
+        && request.resource.data.deletedBy.size() <= 160;
+      allow update, delete: if false;
+    }
+
     match /partners/{partnerId} {
       allow read: if hasValidProfile();
       allow create, update: if isValidDocId(partnerId)

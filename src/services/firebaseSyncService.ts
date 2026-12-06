@@ -22,6 +22,7 @@ import {
   SaleRecord,
   Employee,
   SalaryPaymentRecord,
+  CashDeletionRecord,
 } from '../types';
 
 export const FirebaseSyncService = {
@@ -346,6 +347,35 @@ export const FirebaseSyncService = {
         }
       );
     } catch (e) {
+      return () => {};
+    }
+  },
+
+  async saveCashDeletionRecord(record: CashDeletionRecord): Promise<void> {
+    try {
+      await setDoc(doc(db, 'cash_deletion_history', record.id), JSON.parse(JSON.stringify(record)));
+    } catch (error) {
+      console.error('Firestore saveCashDeletionRecord error:', error);
+    }
+  },
+
+  subscribeCashDeletionHistory(
+    onUpdate: (items: CashDeletionRecord[], fromCache: boolean) => void
+  ) {
+    try {
+      return onSnapshot(
+        collection(db, 'cash_deletion_history'),
+        { includeMetadataChanges: true },
+        (snap) => {
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as CashDeletionRecord);
+          onUpdate(items, snap.metadata.fromCache);
+        },
+        (error) => {
+          console.warn('Firestore onSnapshot cash deletion history error:', error);
+        }
+      );
+    } catch (error) {
+      console.error('Firestore subscribeCashDeletionHistory error:', error);
       return () => {};
     }
   },

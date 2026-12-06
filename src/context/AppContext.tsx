@@ -50,6 +50,7 @@ import {
   DepositDenominations,
   Employee,
   SalaryPaymentRecord,
+  CashDeletionRecord,
 } from '../types';
 import {
   calculateFineGoldStockOunces,
@@ -219,6 +220,7 @@ interface AppContextType {
   contacts: Contact[];
   bankBalances: Record<string, number>;
   operations: LedgerEntry[];
+  cashDeletionHistory: CashDeletionRecord[];
   partnerships: Partnership[];
   partnershipCashMovements: PartnershipCashMovement[];
   partners: Partner[];
@@ -255,7 +257,7 @@ interface AppContextType {
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
   editOperation: (operationId: string, updates: Partial<LedgerEntry>) => void;
-  deleteOperation: (operationId: string) => void;
+  deleteOperation: (operationId: string, auditInCash?: boolean) => void;
   depositCash: (params: {
     amount: number;
     depositorName: string;
@@ -288,6 +290,7 @@ interface AppContextType {
     reference?: string;
     name: string;
     mode: 'purge_all' | 'detach_only';
+    auditInCash?: boolean;
   }) => void;
   settleSourceAccountFromCash: (params: {
     contactName: string;
@@ -391,6 +394,10 @@ interface AppContextType {
   deleteSaleRecord: (saleId: string) => void;
   updateSaleRecordBars: (saleId: string, bars: SaleBarItem[]) => SaleRecord;
   updateSaleFixings: (saleId: string, fixings: SaleFixingItem[]) => SaleRecord;
+  updateSaleSettlementLines: (
+    saleId: string,
+    updates: Partial<Pick<SaleRecord, 'charges' | 'advances' | 'resultExpenses' | 'extraRevenueXaf'>>
+  ) => SaleRecord;
   updateSalePurchaseCost: (saleId: string, purchaseCostXaf?: number) => SaleRecord;
   addSaleAdvance: (
     saleId: string,
@@ -1162,6 +1169,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [operations, setOperations] = useState<LedgerEntry[]>(() => {
     return loadRecordsWithoutSeedData('cg_operations', INITIAL_OPERATIONS, (operation) => operation.id);
   });
+  const [cashDeletionHistory, setCashDeletionHistory] = useState<CashDeletionRecord[]>(() =>
+    loadRecordsWithoutSeedData(
+      'cg_cashDeletionHistory',
+      [] as CashDeletionRecord[],
+      (record) => record.id
+    )
+  );
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => {
     return loadRecordsWithoutSeedData('cg_purchases', INITIAL_PURCHASES, (purchase) => purchase.id);
   });
@@ -1477,6 +1491,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('cg_contacts', JSON.stringify(contacts));
     localStorage.setItem('cg_bankBalances', JSON.stringify(bankBalances));
     localStorage.setItem('cg_operations', JSON.stringify(operations));
+    localStorage.setItem('cg_cashDeletionHistory', JSON.stringify(cashDeletionHistory));
     localStorage.setItem('cg_purchases', JSON.stringify(purchases));
     localStorage.setItem('cg_stockMovements', JSON.stringify(stockMovements));
     localStorage.setItem('cg_currencyBalances', JSON.stringify(currencyBalances));
@@ -1500,6 +1515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     contacts,
     bankBalances,
     operations,
+    cashDeletionHistory,
     purchases,
     stockMovements,
     currencyBalances,
@@ -1523,6 +1539,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const hasSyncedOperationsRef = useRef(false);
   const operationsSnapshotRef = useRef(operations);
   operationsSnapshotRef.current = operations;
+  const hasSyncedCashDeletionHistoryRef = useRef(false);
+  const cashDeletionHistorySnapshotRef = useRef(cashDeletionHistory);
+  cashDeletionHistorySnapshotRef.current = cashDeletionHistory;
   const hasSyncedPurchasesRef = useRef(false);
   const hasSyncedStockRef = useRef(false);
   const hasSyncedSalesRef = useRef(false);
@@ -1557,6 +1576,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!isSignedIn) {
       hasSyncedOperationsRef.current = false;
+      hasSyncedCashDeletionHistoryRef.current = false;
       hasSyncedPurchasesRef.current = false;
       hasSyncedStockRef.current = false;
       hasSyncedSalesRef.current = false;
@@ -1871,6 +1891,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubCurrency();
     };
   }, [isSignedIn]);
+
+  useEffect(() => {
+    if (!isSignedIn || currentRole !== 'ADMIN') {
+      hasSyncedCashDeletionHistoryRef.current = false;
+      return;
+    }
+
+    return FirebaseSyncService.subscribeCashDeletionHistory((remoteRecords, fromCache) => {
+      if (fromCache) return;
+      const remoteIds = new Set(remoteRecords.map((record) => record.id));
+      const localOnly = hasSyncedCashDeletionHistoryRef.current
+        ? []
+        : cashDeletionHistorySnapshotRef.current.filter((record) => !remoteIds.has(record.id));
+      hasSyncedCashDeletionHistoryRef.current = true;
+      localOnly.forEach((record) => void FirebaseSyncService.saveCashDeletionRecord(record));
+      setCashDeletionHistory((previous) => {
+        const merged = new Map(previous.map((record) => [record.id, record]));
+        remoteRecords.forEach((record) => merged.set(record.id, record));
+        localOnly.forEach((record) => merged.set(record.id, record));
+        return Array.from(merged.values()).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+      });
+    });
+  }, [isSignedIn, currentRole]);
 
   const totalTreasury = Object.values(bankBalances).reduce((acc, curr) => acc + curr, 0);
 
@@ -2251,7 +2294,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return changed;
   };
 
-  const deleteOperation = (operationId: string) => {
+  const createCashDeletionRecord = (
+    record: Omit<CashDeletionRecord, 'id' | 'deletedAt' | 'deletedBy'>
+  ): CashDeletionRecord => ({
+    ...record,
+    id: `cashdel-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    deletedAt: new Date().toISOString(),
+    deletedBy: userName || authEmail || 'Utilisateur inconnu',
+  });
+
+  const appendCashDeletionRecords = (records: CashDeletionRecord[]) => {
+    if (records.length === 0) return;
+    setCashDeletionHistory((previous) => {
+      const merged = new Map(records.map((record) => [record.id, record]));
+      previous.forEach((record) => merged.set(record.id, record));
+      return Array.from(merged.values()).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+    });
+    records.forEach((record) => void FirebaseSyncService.saveCashDeletionRecord(record));
+  };
+
+  const deleteOperation = (operationId: string, auditInCash = false) => {
     if (currentRole !== 'ADMIN') {
       throw new Error('Seul un administrateur peut supprimer une opération.');
     }
@@ -2259,6 +2321,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!op) {
       throw new Error('Opération introuvable.');
     }
+    const deletionRecords: CashDeletionRecord[] = auditInCash
+      ? [
+          createCashDeletionRecord({
+            action: 'operation',
+            recordId: op.id,
+            label: op.title,
+            date: op.date,
+            account: op.account,
+            amount: op.amount,
+            currency: 'FCFA',
+            details: [op.subtitle, op.notes, op.reference && `Réf. ${op.reference}`]
+              .filter(Boolean)
+              .join(' · '),
+          }),
+        ]
+      : [];
 
     const cashKey =
       Object.keys(bankBalances).find((k) => k.toLowerCase().includes('caisse')) || 'Caisse (espèces)';
@@ -2284,6 +2362,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
       if (exchangeMovements.length > 0) {
+        if (auditInCash) {
+          exchangeMovements.forEach((movement) => {
+            deletionRecords.push(
+              createCashDeletionRecord({
+                action: 'currency_movement',
+                recordId: movement.id,
+                label: movement.label || movement.type,
+                date: movement.date,
+                account: movement.account,
+                amount: movement.amount,
+                currency: movement.currency,
+                details: movement.type,
+              })
+            );
+          });
+        }
         const nextCurrencyBalances = { ...currencyBalances };
         exchangeMovements.forEach((movement) => {
           nextCurrencyBalances[movement.currency] =
@@ -2309,6 +2403,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setOperations((prev) => prev.filter((o) => o.id !== operationId));
     FirebaseSyncService.deleteOperation(operationId);
+    appendCashDeletionRecords(deletionRecords);
   };
 
   const addContact = (contactData: Omit<Contact, 'reference'>) => {
@@ -2552,10 +2647,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     reference,
     name,
     mode,
+    auditInCash = false,
   }: {
     reference?: string;
     name: string;
     mode: 'purge_all' | 'detach_only';
+    auditInCash?: boolean;
   }) => {
     if (currentRole !== 'ADMIN') {
       throw new Error('Seul un administrateur peut supprimer un compte source.');
@@ -2604,6 +2701,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (targetContact.reference && targetContact.reference !== targetContact.id) {
         FirebaseSyncService.deleteContact(targetContact.reference);
       }
+    }
+    if (auditInCash) {
+      appendCashDeletionRecords([
+        createCashDeletionRecord({
+          action: 'source_account',
+          recordId: targetContact?.reference || reference || name,
+          label: name,
+          details: mode === 'purge_all' ? 'Suppression complète du compte source' : 'Compte source détaché',
+        }),
+      ]);
     }
 
     if (mode === 'detach_only') {
@@ -2692,11 +2799,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nextCurBalances = { ...currencyBalances };
     const nextGoldCurBalances = { ...goldCurrencyBalances };
     let balancesChanged = false;
+    const deletionRecords: CashDeletionRecord[] = [];
 
     const matchedPurchases = purchases.filter((p) => matchesAccount(p.supplier));
     const purchaseOpIds = new Set<string>();
     const purchasePrefixes: string[] = [];
     for (const p of matchedPurchases) {
+      if (auditInCash) {
+        deletionRecords.push(
+          createCashDeletionRecord({
+            action: 'purchase',
+            recordId: p.id,
+            label: p.description,
+            date: p.purchasedAt,
+            amount: p.amount,
+            currency: 'FCFA',
+            details: [p.reference && `Réf. ${p.reference}`, p.supplier].filter(Boolean).join(' · '),
+          })
+        );
+      }
       if (p.id.startsWith('purch-')) {
         purchaseOpIds.add(`op-${p.id.slice('purch-'.length)}`);
       }
@@ -2721,6 +2842,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (matchedSales.length > 0) {
       const matchedSIds = new Set(matchedSales.map((s) => s.id));
       for (const s of matchedSales) {
+        if (auditInCash) {
+          deletionRecords.push(
+            createCashDeletionRecord({
+              action: 'sale',
+              recordId: s.id,
+              label: s.clientName,
+              date: s.createdAt,
+              amount: s.grossRevenueUsd,
+              currency: 'USD',
+              details: `Vente ${s.reference}`,
+            })
+          );
+        }
         for (const adv of s.advances || []) {
           if (adv.account && adv.amountXaf && adv.amountXaf > 0) {
             nextBalances[adv.account] = (nextBalances[adv.account] ?? 0) - adv.amountXaf;
@@ -2740,6 +2874,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       for (const m of list) {
         if (!matchesAccount(m.contact)) continue;
         removedIds.add(m.id);
+        if (auditInCash) {
+          deletionRecords.push(
+            createCashDeletionRecord({
+              action: 'currency_movement',
+              recordId: m.id,
+              label: m.label || m.type,
+              date: m.date,
+              account: m.account,
+              amount: m.amount,
+              currency: m.currency,
+              details: `${m.type}${m.paidXaf ? ` · payé ${m.paidXaf} FCFA` : ''}`,
+            })
+          );
+        }
         const typeLower = m.type.toLowerCase();
         if (typeLower.startsWith('achat')) {
           walletBalances[m.currency] = parseFloat(((walletBalances[m.currency] ?? 0) - m.amount).toFixed(4));
@@ -2810,6 +2958,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (isPurchaseMirror || isCurrencyMirror) {
         removedOpIds.add(op.id);
+        if (auditInCash) {
+          deletionRecords.push(
+            createCashDeletionRecord({
+              action: 'operation',
+              recordId: op.id,
+              label: op.title,
+              date: op.date,
+              account: op.account,
+              amount: op.amount,
+              currency: 'FCFA',
+              details: [op.subtitle, op.reference && `Réf. ${op.reference}`].filter(Boolean).join(' · '),
+            })
+          );
+        }
         FirebaseSyncService.deleteOperation(op.id);
         continue;
       }
@@ -2819,6 +2981,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           balancesChanged = true;
         }
         removedOpIds.add(op.id);
+        if (auditInCash) {
+          deletionRecords.push(
+            createCashDeletionRecord({
+              action: 'operation',
+              recordId: op.id,
+              label: op.title,
+              date: op.date,
+              account: op.account,
+              amount: op.amount,
+              currency: 'FCFA',
+              details: [op.subtitle, op.notes, op.reference && `Réf. ${op.reference}`]
+                .filter(Boolean)
+                .join(' · '),
+            })
+          );
+        }
         FirebaseSyncService.deleteOperation(op.id);
       }
     }
@@ -2827,23 +3005,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setOperations((prev) => prev.filter((op) => !removedOpIds.has(op.id)));
     }
 
-    setLoans((prev) => {
-      const retained = prev.filter(
-        (loan) =>
-          !matchesAccount(loan.partnerName) &&
-          !(loan.partnerId !== undefined && matchesAccount(String(loan.partnerId)))
-      );
-      const retainedIds = new Set(retained.map((loan) => loan.id));
-      prev
-        .filter((loan) => !retainedIds.has(loan.id))
-        .forEach((loan) => void FirebaseSyncService.deleteLoan(loan.id));
-      return retained;
-    });
+    const matchedLoans = loans.filter(
+      (loan) =>
+        matchesAccount(loan.partnerName) ||
+        (loan.partnerId !== undefined && matchesAccount(String(loan.partnerId)))
+    );
+    const matchedLoanIds = new Set(matchedLoans.map((loan) => loan.id));
+    if (auditInCash) {
+      matchedLoans.forEach((loan) => {
+        deletionRecords.push(
+          createCashDeletionRecord({
+            action: 'loan',
+            recordId: loan.id,
+            label: loan.partnerName,
+            date: loan.createdAt,
+            amount: loan.principalXaf,
+            currency: 'FCFA',
+            details: `Prêt · ${loan.direction} · échéance ${loan.dueAt}`,
+          })
+        );
+      });
+    }
+    setLoans((prev) => prev.filter((loan) => !matchedLoanIds.has(loan.id)));
+    matchedLoans.forEach((loan) => void FirebaseSyncService.deleteLoan(loan.id));
 
     if (balancesChanged) {
       setBankBalances(nextBalances);
       FirebaseSyncService.saveBankBalances(nextBalances);
     }
+    appendCashDeletionRecords(deletionRecords);
   };
 
   const saveAppointment = (contactRef: string, appointment: string) => {
@@ -4351,6 +4541,126 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       balanceRemainingAed: parseFloat((balanceRemainingUsd * usdToAedRate).toFixed(2)),
       balanceRemainingXaf: Math.round(balanceRemainingUsd * usdToXafRate),
       status: balanceRemainingUsd <= 0.01 ? 'settled' : 'partially_paid',
+    };
+
+    setSaleRecords(saleRecords.map((record) =>
+      record.id === saleId ? updatedSale : record
+    ));
+    FirebaseSyncService.saveFullSaleRecord(updatedSale);
+    return updatedSale;
+  };
+
+  const updateSaleSettlementLines = (
+    saleId: string,
+    updates: Partial<Pick<SaleRecord, 'charges' | 'advances' | 'resultExpenses' | 'extraRevenueXaf'>>
+  ): SaleRecord => {
+    const sale = saleRecords.find((record) => record.id === saleId);
+    if (!sale) throw new Error('Bordereau introuvable.');
+
+    const charges = updates.charges ?? sale.charges;
+    const advances = updates.advances ?? sale.advances;
+    const resultExpenses = updates.resultExpenses ?? sale.resultExpenses ?? [];
+    const usdToXafRate = sale.usdToXafRate ?? 0;
+    const usdToAedRate = sale.usdToAedRate && sale.usdToAedRate > 0
+      ? sale.usdToAedRate
+      : USD_TO_AED_RATE;
+
+    if (charges.some((charge) =>
+      !Number.isFinite(charge.amountUsd) || charge.amountUsd < 0 ||
+      (charge.amountAed !== undefined &&
+        (!Number.isFinite(charge.amountAed) || charge.amountAed < 0)) ||
+      (charge.amountXaf !== undefined &&
+        (!Number.isFinite(charge.amountXaf) || charge.amountXaf < 0))
+    )) {
+      throw new Error('Les montants des frais doivent être valides et positifs ou nuls.');
+    }
+    if (advances.some((advance) =>
+      !Number.isFinite(advance.amountUsd) || advance.amountUsd < 0 ||
+      (advance.amountAed !== undefined &&
+        (!Number.isFinite(advance.amountAed) || advance.amountAed < 0))
+    )) {
+      throw new Error('Les montants des acomptes doivent être valides et positifs ou nuls.');
+    }
+    if (resultExpenses.some((expense) =>
+      !Number.isFinite(expense.amountUsd) || expense.amountUsd < 0 ||
+      (expense.amountXaf !== undefined &&
+        (!Number.isFinite(expense.amountXaf) || expense.amountXaf < 0))
+    )) {
+      throw new Error('Les montants des frais de résultat doivent être valides et positifs ou nuls.');
+    }
+    if (
+      updates.extraRevenueXaf !== undefined &&
+      (!Number.isFinite(updates.extraRevenueXaf) || updates.extraRevenueXaf < 0)
+    ) {
+      throw new Error('Le revenu complémentaire doit être un montant valide et positif ou nul.');
+    }
+
+    const getChargeUsd = (charge: SaleChargeItem) =>
+      charge.currency === 'AED' && charge.amountAed !== undefined
+        ? charge.amountAed / usdToAedRate
+        : charge.amountUsd;
+    const getAdvanceUsd = (advance: SaleAdvancePayment) =>
+      advance.currency === 'AED' && advance.amountAed !== undefined
+        ? advance.amountAed / usdToAedRate
+        : advance.amountUsd;
+    const totalChargesUsd = parseFloat(
+      charges.reduce((total, charge) => total + getChargeUsd(charge), 0).toFixed(2)
+    );
+    const totalAdvancesUsd = parseFloat(
+      advances.reduce((total, advance) => total + getAdvanceUsd(advance), 0).toFixed(2)
+    );
+    const totalWithdrawUsd = parseFloat((totalChargesUsd + totalAdvancesUsd).toFixed(2));
+    if (
+      (updates.charges !== undefined || updates.advances !== undefined) &&
+      sale.grossRevenueUsd + 0.01 < totalWithdrawUsd
+    ) {
+      throw new Error('Le montant de vente ne peut pas être inférieur aux frais et acomptes enregistrés.');
+    }
+    const balanceRemainingUsd = Math.max(
+      0,
+      parseFloat((sale.grossRevenueUsd - totalWithdrawUsd).toFixed(2))
+    );
+    const totalResultExpensesXaf = updates.resultExpenses === undefined
+      ? sale.totalResultExpensesXaf
+      : Math.round(resultExpenses.reduce(
+          (total, expense) => total + (
+            expense.amountXaf !== undefined
+              ? expense.amountXaf
+              : expense.amountUsd * usdToXafRate
+          ),
+          0
+        ));
+
+    const updatedSaleBase: SaleRecord = {
+      ...sale,
+      charges,
+      totalChargesUsd,
+      advances,
+      totalAdvancesUsd,
+      totalAdvancesAed: parseFloat((totalAdvancesUsd * usdToAedRate).toFixed(2)),
+      totalWithdrawUsd,
+      totalWithdrawAed: parseFloat((totalWithdrawUsd * usdToAedRate).toFixed(2)),
+      totalWithdrawXaf: Math.round(totalWithdrawUsd * usdToXafRate),
+      balanceRemainingUsd,
+      balanceRemainingAed: parseFloat((balanceRemainingUsd * usdToAedRate).toFixed(2)),
+      balanceRemainingXaf: Math.round(balanceRemainingUsd * usdToXafRate),
+      status: balanceRemainingUsd <= 0.01 ? 'settled' : 'partially_paid',
+      ...(updates.resultExpenses !== undefined
+        ? { resultExpenses, totalResultExpensesXaf }
+        : {}),
+      ...(updates.extraRevenueXaf !== undefined
+        ? { extraRevenueXaf: Math.round(updates.extraRevenueXaf) }
+        : {}),
+    };
+    const breakdown = computeSaleProfitBreakdown({
+      sale: updatedSaleBase,
+      purchases,
+      fallbackUsdToXafRate,
+      averageCostPerFineGramXaf: averagePurchaseCostPerFineGramXaf,
+    });
+    const updatedSale: SaleRecord = {
+      ...updatedSaleBase,
+      netProfitXaf: breakdown.netProfitXaf,
     };
 
     setSaleRecords(saleRecords.map((record) =>
@@ -6565,6 +6875,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         contacts,
         bankBalances,
         operations,
+        cashDeletionHistory,
         partnerships,
         partnershipCashMovements,
         partners,
@@ -6640,6 +6951,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteSaleRecord,
         updateSaleRecordBars,
         updateSaleFixings,
+        updateSaleSettlementLines,
         updateSalePurchaseCost,
         addSaleAdvance,
         addExchange,
