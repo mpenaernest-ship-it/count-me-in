@@ -136,6 +136,16 @@ export const StockScreen: React.FC<{
     setShowCurAdjModal(true);
   };
 
+  const openZeroGoldCurrencyAdjustment = (currency: string, balance: number) => {
+    setCurTargetWallet('gold_currency');
+    setCurCurrency(currency);
+    setCurIsAddition(true);
+    setCurAmount(Math.abs(balance).toString());
+    setCurReason('Correction du solde Devise d’or à zéro');
+    setCurError(null);
+    setShowCurAdjModal(true);
+  };
+
   // Open Transfer from Devise d'or to Solde physique modal
   const openTransferModal = (code: string = 'USD') => {
     setTransferCurrency(code);
@@ -235,6 +245,10 @@ export const StockScreen: React.FC<{
           ? 'Approvisionnement Devise d’or'
           : 'Approvisionnement du solde physique'
         : '');
+    const isZeroingGoldBalance =
+      isGoldCur &&
+      reasonText === 'Correction du solde Devise d’or à zéro' &&
+      Math.abs((store.goldCurrencyBalances[curCurrency] ?? 0) + amount) < 0.00005;
     if (!reasonText) {
       setCurError('Le motif est requis.');
       return;
@@ -258,7 +272,9 @@ export const StockScreen: React.FC<{
       setCurAmount('');
       setCurReason('');
       setSuccessBanner(
-        isGoldCur
+        isZeroingGoldBalance
+          ? `Solde Devise d’or de ${curCurrency} remis à zéro.`
+          : isGoldCur
           ? curIsAddition
             ? `Devise d’or approvisionnée : +${formatNumber(amount, 2)} ${curCurrency} ajoutés.`
             : `Solde Devise d’or de ${curCurrency} ajusté (-${formatNumber(amount, 2)} ${curCurrency}).`
@@ -1589,6 +1605,14 @@ export const StockScreen: React.FC<{
                             )}
                           </div>
                         )}
+                        {canAdjustCurrency && isNegative && (
+                          <button
+                            onClick={() => openZeroGoldCurrencyAdjustment(cur, bal)}
+                            className="w-full py-1.5 px-2 rounded-xl bg-white hover:bg-red-50 text-red-800 border border-red-300 text-[11px] font-bold cursor-pointer transition-colors"
+                          >
+                            Remettre à zéro
+                          </button>
+                        )}
                         {canAddPhysicalBalance && bal > 0 && (
                           <button
                             onClick={() => openTransferModal(cur)}
@@ -1737,23 +1761,44 @@ export const StockScreen: React.FC<{
                                 {mov.contact || mov.label || '—'}
                               </td>
                               <td className="py-3 px-3 text-right">
-                                {remXaf > 0 ? (
-                                  canSettleInCaisse ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => redirectCreditToCaisse(mov)}
-                                      className="px-2.5 py-1 rounded-lg bg-[#192A24] hover:bg-[#253D34] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
-                                    >
-                                      {isSaleMov ? 'Encaisser en Caisse' : 'Régler en Caisse'}
-                                    </button>
-                                  ) : (
-                                    <span className="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-bold whitespace-nowrap">
-                                      {isSaleMov ? 'À encaisser en Caisse' : 'À régler en Caisse'}
-                                    </span>
-                                  )
-                                ) : (
-                                  <span className="text-[11px] text-gray-400">—</span>
-                                )}
+                                <div className="flex flex-col items-end gap-1.5">
+                                  {remXaf > 0 &&
+                                    (canSettleInCaisse ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => redirectCreditToCaisse(mov)}
+                                        className="px-2.5 py-1 rounded-lg bg-[#192A24] hover:bg-[#253D34] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                                      >
+                                        {isSaleMov ? 'Encaisser en Caisse' : 'Régler en Caisse'}
+                                      </button>
+                                    ) : (
+                                      <span className="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-bold whitespace-nowrap">
+                                        {isSaleMov ? 'À encaisser en Caisse' : 'À régler en Caisse'}
+                                      </span>
+                                    ))}
+                                  <button
+                                    type="button"
+                                    disabled={store.currentRole !== 'ADMIN'}
+                                    title={
+                                      store.currentRole === 'ADMIN'
+                                        ? 'Supprimer ce mouvement'
+                                        : 'Réservé aux administrateurs'
+                                    }
+                                    onClick={() => {
+                                      if (store.currentRole !== 'ADMIN') return;
+                                      setDeleteGoldMovementError(null);
+                                      setGoldMovementToDelete(mov);
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold whitespace-nowrap ${
+                                      store.currentRole === 'ADMIN'
+                                        ? 'bg-red-50 hover:bg-red-100 border-red-200 text-red-700 cursor-pointer'
+                                        : 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed'
+                                    }`}
+                                  >
+                                    <Trash2 size={12} />
+                                    Supprimer
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );

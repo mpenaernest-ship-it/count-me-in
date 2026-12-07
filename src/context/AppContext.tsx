@@ -1109,6 +1109,55 @@ const EMPTY_BANK_BALANCES = { 'Caisse (espèces)': 0 };
 const EMPTY_CURRENCY_BALANCES = { USD: 0, EUR: 0, XAF: 0, XOF: 0, AED: 0, CNY: 0 };
 const EMPTY_GOLD_CURRENCY_BALANCES: Record<string, number> = { USD: 0 };
 
+const calculateCashBalanceFromOperations = (
+  operations: LedgerEntry[],
+  accountNames: string[],
+  cashAccountName: string
+): number => {
+  let balance = 0;
+
+  for (const operation of operations) {
+    if (operation.isCompensation) continue;
+
+    if (operation.isTransfer && operation.isDeposit && operation.depositDetails) {
+      if ((operation.depositDetails.fromAccount || cashAccountName) === cashAccountName) {
+        balance -= operation.amount;
+      }
+      if (operation.depositDetails.targetBank === cashAccountName) {
+        balance += operation.amount;
+      }
+      continue;
+    }
+
+    if (operation.isTransfer && operation.subtitle.includes('→')) {
+      const [fromAccount, toAccount] = operation.subtitle.split('→').map((account) => account.trim());
+      if (fromAccount === cashAccountName) balance -= operation.amount;
+      if (toAccount === cashAccountName) balance += operation.amount;
+      continue;
+    }
+
+    if (operation.isClientTransfer) {
+      const fromAccount =
+        operation.clientTransferDetails?.fromAccount || operation.account || cashAccountName;
+      if (fromAccount === cashAccountName) balance -= operation.amount;
+      continue;
+    }
+
+    if (operation.amount <= 0) continue;
+    const targetAccount =
+      operation.account ||
+      accountNames.find((account) =>
+        operation.subtitle.toLowerCase().includes(account.toLowerCase())
+      ) ||
+      cashAccountName;
+    if (targetAccount === cashAccountName) {
+      balance += operation.isIncome ? operation.amount : -operation.amount;
+    }
+  }
+
+  return balance;
+};
+
 const getLegacyGoldMovementsFromStorage = (): CurrencyStockMovement[] => {
   if (localStorage.getItem('cg_goldCurrencyBalances') !== null) return [];
   try {
@@ -1538,6 +1587,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ]);
 
   const hasSyncedOperationsRef = useRef(false);
+  const hasSyncedAccountsRef = useRef(false);
   const operationsSnapshotRef = useRef(operations);
   operationsSnapshotRef.current = operations;
   const hasSyncedCashDeletionHistoryRef = useRef(false);
@@ -1577,6 +1627,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!isSignedIn) {
       hasSyncedOperationsRef.current = false;
+      hasSyncedAccountsRef.current = false;
       hasSyncedCashDeletionHistoryRef.current = false;
       hasSyncedPurchasesRef.current = false;
       hasSyncedStockRef.current = false;
@@ -1610,6 +1661,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const unsubAccounts = FirebaseSyncService.subscribeToAccounts((remoteBalances, fromCache) => {
       if (fromCache) return;
+      hasSyncedAccountsRef.current = true;
       if (!remoteBalances || Object.keys(remoteBalances).length === 0) {
         setBankBalances(EMPTY_BANK_BALANCES);
         return;
@@ -1892,6 +1944,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubCurrency();
     };
   }, [isSignedIn]);
+
+  useEffect(() => {
+    if (
+      isSignedIn &&
+      (!hasSyncedOperationsRef.current || !hasSyncedAccountsRef.current)
+    ) {
+      return;
+    }
+
+    const cashAccountName =
+      Object.keys(bankBalances).find((account) => account.toLowerCase().includes('caisse')) ||
+      'Caisse (espèces)';
+    const cashBalance = calculateCashBalanceFromOperations(
+      operations,
+      Object.keys(bankBalances),
+      cashAccountName
+    );
+    if (!Number.isFinite(cashBalance) || bankBalances[cashAccountName] === cashBalance) return;
+
+    const updatedBalances = { ...bankBalances, [cashAccountName]: cashBalance };
+    setBankBalances(updatedBalances);
+    if (isSignedIn) void FirebaseSyncService.saveBankBalances(updatedBalances);
+  }, [bankBalances, isSignedIn, operations]);
 
   useEffect(() => {
     if (!isSignedIn || currentRole !== 'ADMIN') {
