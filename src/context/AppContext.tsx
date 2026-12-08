@@ -63,6 +63,7 @@ import {
   roundOunces,
   TROY_OUNCE_IN_GRAMS,
 } from '../utils/goldMath';
+import { isCashDepositOperation, isCompensationOperation } from '../utils/cashLedger';
 import { FirebaseSyncService } from '../services/firebaseSyncService';
 import { WhatsAppDirectService } from '../services/whatsappDirectService';
 import { auth, createUserAccountAsAdmin, db } from '../firebase/config';
@@ -1117,7 +1118,12 @@ const calculateCashBalanceFromOperations = (
   let balance = 0;
 
   for (const operation of operations) {
-    if (operation.isCompensation) continue;
+    if (isCompensationOperation(operation)) {
+      if (operation.amount > 0) {
+        balance += isCashDepositOperation(operation) ? operation.amount : -operation.amount;
+      }
+      continue;
+    }
 
     if (operation.isTransfer && operation.isDeposit && operation.depositDetails) {
       if ((operation.depositDetails.fromAccount || cashAccountName) === cashAccountName) {
@@ -1151,7 +1157,7 @@ const calculateCashBalanceFromOperations = (
       ) ||
       cashAccountName;
     if (targetAccount === cashAccountName) {
-      balance += operation.isIncome ? operation.amount : -operation.amount;
+      balance += isCashDepositOperation(operation) ? operation.amount : -operation.amount;
     }
   }
 
@@ -2321,7 +2327,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     balances: Record<string, number>,
     cashKey: string
   ): boolean => {
-    if (op.isCompensation) return false;
+    if (isCompensationOperation(op)) {
+      if (balances[cashKey] === undefined) return false;
+      balances[cashKey] =
+        (balances[cashKey] ?? 0) + (isCashDepositOperation(op) ? -op.amount : op.amount);
+      return true;
+    }
     let changed = false;
     if (op.isTransfer && op.isDeposit && op.depositDetails) {
       const fromAcc = op.depositDetails.fromAccount || cashKey;
@@ -6639,8 +6650,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         amount: settledAgainstItems,
         date: displayDate,
         createdAt: createdAtIso,
-        isIncome: !isDepositImputation,
+        isIncome: isDepositImputation,
         isTransfer: false,
+        isCashDeposit: isDepositImputation,
+        isCashWithdrawal: !isDepositImputation,
         isCompensation: true,
         depositor: !isDepositImputation ? cleanContact : undefined,
         beneficiary: isDepositImputation ? cleanContact : undefined,

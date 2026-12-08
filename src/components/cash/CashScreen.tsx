@@ -53,6 +53,7 @@ import {
   QUARTER_NAMES_FR,
   SEMESTER_NAMES_FR,
 } from '../../utils/goldMath';
+import { isCashDepositOperation, isCompensationOperation } from '../../utils/cashLedger';
 import {
   LedgerEntry,
   SUPPLIER_ROLES,
@@ -537,7 +538,9 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         ledgerOpsCount += 1;
         if (titleLower.startsWith('dépense')) {
           opexXaf += op.amount;
-        } else if (op.isIncome) {
+        } else if (
+          isCashDepositOperation(op)
+        ) {
           cashDepositsXaf += op.amount;
         } else {
           const settledPurchaseAmt = op.settledPurchaseAmountXaf ? Math.min(op.amount, op.settledPurchaseAmountXaf) : 0;
@@ -1998,6 +2001,15 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       '—';
     const motif = op.notes || op.clientTransferDetails?.reason || op.subtitle;
 
+    if (isCompensationOperation(op)) {
+      return {
+        side: isCashDepositOperation(op) ? 'DEPOT' : 'RETRAIT',
+        isOpex: false,
+        contact,
+        motif,
+      };
+    }
+
     // 1. Versement bancaire Caisse -> Banque
     if (op.isTransfer && op.isDeposit && op.depositDetails) {
       const fromAcc = op.depositDetails.fromAccount || cashAccountName;
@@ -2030,7 +2042,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     if (opAccount !== accountName) return null;
 
     return {
-      side: op.isIncome ? 'DEPOT' : 'RETRAIT',
+      side: isCashDepositOperation(op) ? 'DEPOT' : 'RETRAIT',
       isOpex,
       contact,
       motif,
@@ -2061,6 +2073,16 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       '—';
     const motif = op.notes || op.clientTransferDetails?.reason || op.subtitle;
     const account = resolveOpAccount(op);
+
+    if (isCompensationOperation(op)) {
+      return {
+        side: isCashDepositOperation(op) ? 'DEPOT' : 'RETRAIT',
+        isOpex: false,
+        contact,
+        motif,
+        account: 'Compensation solde',
+      };
+    }
 
     if (op.isTransfer && op.isDeposit && op.depositDetails) {
       return {
@@ -2094,7 +2116,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     }
 
     return {
-      side: op.isIncome ? 'DEPOT' : 'RETRAIT',
+      side: isCashDepositOperation(op) ? 'DEPOT' : 'RETRAIT',
       isOpex,
       contact,
       motif,
@@ -2287,7 +2309,6 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       }
     } else {
       for (const op of store.operations) {
-        if (op.isCompensation) continue;
         const classified = classifyOperationForAccount(op, caisseSourceAccount);
         if (!classified) continue;
         if (classified.side === 'DEPOT') {
@@ -2343,7 +2364,6 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
 
   const cashBalanceOperationLines = useMemo(() => {
     const lines = store.operations.flatMap((op) => {
-      if (op.isCompensation) return [];
       const classified = classifyOperationForAccount(op, caisseSourceAccount);
       if (!classified) return [];
       const delta = classified.side === 'DEPOT' ? op.amount : -op.amount;
@@ -2448,7 +2468,13 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           id: op.id,
           kind,
           side: classified.side,
-          badge: classified.isOpex ? 'OPEX' : classified.side === 'DEPOT' ? 'Dépôt' : 'Retrait',
+          badge: isCompensationOperation(op)
+            ? 'Compensation'
+            : classified.isOpex
+            ? 'OPEX'
+            : classified.side === 'DEPOT'
+            ? 'Dépôt'
+            : 'Retrait',
           title: op.title,
           subtitle: `${classified.motif}`,
           date: op.date,
@@ -2579,12 +2605,15 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     // Mode global (aucun contact sélectionné)
     return store.operations
       .map((op): UnifiedHistoryItem | null => {
-        if (op.isCompensation) return null;
         const classified =
           historyScope === 'account'
             ? classifyOperationForAccount(op, caisseSourceAccount)
             : {
-                side: (op.isIncome ? 'DEPOT' : 'RETRAIT') as 'DEPOT' | 'RETRAIT',
+                side: (
+                  isCashDepositOperation(op)
+                    ? 'DEPOT'
+                    : 'RETRAIT'
+                ) as 'DEPOT' | 'RETRAIT',
                 isOpex: op.title.toLowerCase().startsWith('dépense'),
                 contact:
                   op.depositor ||
@@ -2842,10 +2871,25 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const allCaisseFlows = useMemo<CaisseFlowItem[]>(() => {
     const list: CaisseFlowItem[] = [];
     for (const op of store.operations) {
-      if (op.isCompensation) continue;
       const parsedDate = parseLedgerDate(op.date, op.createdAt);
       const titleLower = op.title.toLowerCase();
       const subLower = op.subtitle.toLowerCase();
+
+      if (isCompensationOperation(op)) {
+        const isDeposit = isCashDepositOperation(op);
+        list.push({
+          id: op.id,
+          rawDate: parsedDate,
+          displayDate: op.date,
+          direction: isDeposit ? 'IN' : 'OUT',
+          category: isDeposit ? 'Compensation dépôt (Entrée)' : 'Compensation sortie (Retrait)',
+          title: op.title,
+          subtitle: op.subtitle,
+          amount: op.amount,
+          rawOp: op,
+        });
+        continue;
+      }
 
       // 1. Versement Caisse -> Banque (Sortie de caisse)
       if (
@@ -2972,7 +3016,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       }
 
       // 7. Autre encaissement
-      if (op.isIncome) {
+      if (isCashDepositOperation(op)) {
         list.push({
           id: op.id,
           rawDate: parsedDate,

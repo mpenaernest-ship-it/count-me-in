@@ -7,6 +7,7 @@ import {
   SaleRecord,
 } from '../types';
 import { WhatsAppDirectService } from '../services/whatsappDirectService';
+import { isCashDepositOperation } from './cashLedger';
 
 export const CAISSE_AUTO_WA_STORAGE_KEY = 'camsgold_caisse_auto_whatsapp_v1';
 
@@ -263,7 +264,7 @@ export const computeContactNetPositionXaf = (
     if (titleLower.startsWith('achat') || titleLower.includes('échange')) continue;
     if (titleLower.startsWith('dépense')) continue;
 
-    if (op.isIncome) {
+    if (isCashDepositOperation(op)) {
       cashDepositsXaf += op.amount;
     } else {
       const settledPurchaseAmt = op.settledPurchaseAmountXaf
