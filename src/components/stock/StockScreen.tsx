@@ -85,13 +85,12 @@ export const StockScreen: React.FC<{
   const [buyNotes, setBuyNotes] = useState('');
   const [buyError, setBuyError] = useState<string | null>(null);
 
-  // Currency SELL Modal (Vente de devise / Vente devise d'or — crédit automatique, encaissement en Caisse)
+  // Currency SELL Modal (Vente de devise / Vente devise d'or — encaissement immédiat en Caisse)
   const [showSellCurModal, setShowSellCurModal] = useState(false);
   const [sellTargetWallet, setSellTargetWallet] = useState<CurrencyWalletTarget>('physical');
   const [sellCurrencyCode, setSellCurrencyCode] = useState('USD');
   const [sellAmount, setSellAmount] = useState('');
   const [sellRate, setSellRate] = useState('625');
-  const [sellDueDate, setSellDueDate] = useState('');
   const [sellContact, setSellContact] = useState('');
   const [sellNotes, setSellNotes] = useState('');
   const [sellError, setSellError] = useState<string | null>(null);
@@ -180,7 +179,6 @@ export const StockScreen: React.FC<{
     setSellCurrencyCode(code);
     setSellRate('');
     setSellAmount('');
-    setSellDueDate('');
     setSellContact('');
     setSellNotes('');
     setSellError(null);
@@ -392,17 +390,16 @@ export const StockScreen: React.FC<{
         amount: amountNum,
         rate: rateNum,
         totalXaf,
-        receiptAccount: undefined,
+        receiptAccount: 'Caisse (espèces)',
         contactName: sellContact.trim(),
         notes: sellNotes.trim() || undefined,
         targetWallet: sellTargetWallet,
-        paymentMode: 'credit',
-        paidXaf: 0,
-        dueDate: sellDueDate.trim() || undefined,
+        paymentMode: 'cash',
+        paidXaf: totalXaf,
       });
 
       setShowSellCurModal(false);
-      const treasuryMsg = `À crédit · 0 FCFA encaissé ici · Créance : ${formatMoney(totalXaf)} FCFA (Encaissement en Caisse)`;
+      const treasuryMsg = `${formatMoney(totalXaf)} FCFA encaissés immédiatement dans la Caisse`;
       setSuccessBanner(
         isGoldCur
           ? `Vente de devise d’or validée : -${formatNumber(amountNum, 2)} ${sellCurrencyCode} retirés de Devise d’or (${treasuryMsg}).`
@@ -2241,30 +2238,19 @@ export const StockScreen: React.FC<{
             );
           })()}
 
-          {/* Crédit automatique & Encaissement dans Caisse */}
-          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+          {/* Encaissement immédiat dans la caisse */}
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-amber-950">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-950">
                 Encaissement dans Caisse
               </span>
-              <span className="px-2 py-0.5 rounded-full bg-orange-600 text-white text-[10px] font-bold">
-                À crédit (0 FCFA encaissé ici)
+              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                Comptant
               </span>
             </div>
-            <p className="text-[11px] text-amber-900">
-              Cette vente est enregistrée en créance client. L&apos;encaissement FCFA s&apos;effectue ensuite dans <strong>Caisse</strong>.
+            <p className="text-[11px] text-emerald-900">
+              Le montant total de cette vente sera encaissé et ajouté immédiatement au solde de <strong>Caisse</strong>.
             </p>
-            <div>
-              <label className="block text-[11px] font-bold text-[#192A24] mb-1">
-                Échéance du crédit (Optionnel)
-              </label>
-              <input
-                type="date"
-                value={sellDueDate}
-                onChange={(e) => setSellDueDate(e.target.value)}
-                className="w-full sm:w-56 px-3 py-2 bg-white rounded-xl border border-[#E8D8BE] text-xs font-semibold text-[#192A24]"
-              />
-            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -2286,8 +2272,8 @@ export const StockScreen: React.FC<{
               <label className="block text-xs font-bold text-[#192A24] mb-1">
                 Encaissement immédiat
               </label>
-              <div className="px-3 py-2.5 rounded-xl bg-orange-50 border border-orange-200 text-xs font-bold text-orange-800">
-                0 FCFA (Encaissement en Caisse)
+              <div className="px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800">
+                Total de la vente ajouté à la Caisse
               </div>
             </div>
           </div>
@@ -2349,8 +2335,8 @@ export const StockScreen: React.FC<{
                     {formatMoney(totalSellXaf)} FCFA
                   </span>
                 </div>
-                <div className="flex justify-between items-center text-orange-800 font-extrabold">
-                  <span>Créance client (à encaisser dans Caisse) :</span>
+                <div className="flex justify-between items-center text-emerald-800 font-extrabold">
+                  <span>Recette encaissée dans la Caisse :</span>
                   <span className="font-mono font-black">
                     {formatMoney(totalSellXaf)} FCFA
                   </span>
@@ -2371,9 +2357,7 @@ export const StockScreen: React.FC<{
               type="submit"
               className="px-5 py-2 rounded-xl text-xs font-black bg-[#192A24] hover:bg-[#253D34] text-white shadow-xs cursor-pointer transition-colors"
             >
-              {sellTargetWallet === 'gold_currency'
-                ? 'Valider la vente de devise d’or'
-                : 'Valider la vente de devises'}
+              Vendre et encaisser en Caisse
             </button>
           </div>
         </form>
