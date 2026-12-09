@@ -1594,6 +1594,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const hasSyncedOperationsRef = useRef(false);
   const hasSyncedAccountsRef = useRef(false);
+  const repairedCurrencyCashPaymentIdsRef = useRef(new Set<string>());
   const operationsSnapshotRef = useRef(operations);
   operationsSnapshotRef.current = operations;
   const hasSyncedCashDeletionHistoryRef = useRef(false);
@@ -1950,6 +1951,120 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubCurrency();
     };
   }, [isSignedIn]);
+
+  useEffect(() => {
+    if (
+      isSignedIn &&
+      (!hasSyncedOperationsRef.current || !hasSyncedAccountsRef.current)
+    ) {
+      return;
+    }
+
+    const cashAccountName =
+      Object.keys(bankBalances).find((account) => account.toLowerCase().includes('caisse')) ||
+      'Caisse (espèces)';
+    const cashAccountKey = cashAccountName.trim().toLowerCase();
+    const missingEntries: LedgerEntry[] = [];
+    const currencySales = [
+      ...currencyStockMovements.map((movement) => ({ movement, wallet: 'physical' as const })),
+      ...goldCurrencyMovements.map((movement) => ({ movement, wallet: 'gold_currency' as const })),
+    ];
+
+    for (const { movement, wallet } of currencySales) {
+      if (!movement.type.toLowerCase().startsWith('vente')) continue;
+
+      const payments =
+        movement.payments && movement.payments.length > 0
+          ? movement.payments
+          : movement.paidXaf && movement.account
+            ? [
+                {
+                  id: `legacy-${movement.id}`,
+                  amountXaf: movement.paidXaf,
+                  paidAt: movement.date,
+                  account: movement.account,
+                },
+              ]
+            : [];
+
+      for (const payment of payments) {
+        const amountXaf = Math.round(payment.amountXaf);
+        const account = (payment.account || movement.account || '').trim();
+        if (
+          !Number.isFinite(amountXaf) ||
+          amountXaf <= 0 ||
+          account.toLowerCase() !== cashAccountKey
+        ) {
+          continue;
+        }
+
+        const paymentId = `${movement.id}:${payment.id}`;
+        const operationId = `op-${wallet === 'gold_currency' ? 'gcurpay' : 'curpay'}-reconcile-${encodeURIComponent(paymentId)}`;
+        if (repairedCurrencyCashPaymentIdsRef.current.has(operationId)) continue;
+
+        const alreadyInCashLedger = operations.some((operation) => {
+          const isCurrencySaleOperation =
+            operation.id.startsWith('op-cursell-') ||
+            operation.id.startsWith('op-curpay-') ||
+            operation.id.startsWith('op-gcursell-') ||
+            operation.id.startsWith('op-gcurpay-');
+          if (
+            !isCurrencySaleOperation ||
+            operation.isIncome !== true ||
+            operation.amount !== amountXaf ||
+            operation.account?.trim().toLowerCase() !== cashAccountKey
+          ) {
+            return false;
+          }
+          if (operation.reference === movement.id) return true;
+          return (
+            operation.createdAt === payment.paidAt &&
+            operation.depositor?.trim().toLowerCase() ===
+              (movement.contact || '').trim().toLowerCase() &&
+            operation.title.toLowerCase().includes('vente devise')
+          );
+        });
+        if (alreadyInCashLedger) continue;
+
+        const paymentDate = new Date(payment.paidAt || movement.date);
+        const displayDate = Number.isNaN(paymentDate.getTime())
+          ? 'Aujourd’hui'
+          : paymentDate.toLocaleDateString('fr-FR');
+        const contactName = movement.contact || 'Client';
+        const repairEntry: LedgerEntry = {
+          id: operationId,
+          reference: movement.id,
+          title: `Vente devise · Encaissement crédit (${movement.currency})`,
+          subtitle: `${amountXaf.toLocaleString('fr-FR')} FCFA encaissés en ${cashAccountName} · ${contactName} · Règlement rétabli dans la trésorerie`,
+          amount: amountXaf,
+          date: displayDate,
+          createdAt: payment.paidAt || movement.date,
+          depositor: contactName,
+          account: cashAccountName,
+          isIncome: true,
+          isDeposit: true,
+          isCashDeposit: true,
+          isProcessed: true,
+        };
+        repairedCurrencyCashPaymentIdsRef.current.add(operationId);
+        missingEntries.push(repairEntry);
+      }
+    }
+
+    if (missingEntries.length === 0) return;
+    setOperations((previous) => {
+      const existingIds = new Set(previous.map((operation) => operation.id));
+      const additions = missingEntries.filter((entry) => !existingIds.has(entry.id));
+      return additions.length > 0 ? [...additions, ...previous] : previous;
+    });
+    missingEntries.forEach((entry) => FirebaseSyncService.saveOperation(entry));
+  }, [
+    isSignedIn,
+    bankBalances,
+    operations,
+    currencyStockMovements,
+    goldCurrencyMovements,
+  ]);
 
   useEffect(() => {
     if (
