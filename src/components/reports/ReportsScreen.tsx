@@ -205,6 +205,16 @@ export const ReportsScreen: React.FC = () => {
     [store.purchases]
   );
 
+  const soldGoldPurchaseSummary = useMemo(
+    () => computeGoldProfitSummary({
+      purchases: store.purchases,
+      saleRecords: store.saleRecords,
+      stockMovements: store.stockMovements,
+      goldCurrencyMovements: store.goldCurrencyMovements,
+    }),
+    [store.purchases, store.saleRecords, store.stockMovements, store.goldCurrencyMovements]
+  );
+
   const meltingLossSummary = useMemo(
     () =>
       filteredSales.reduce(
@@ -334,16 +344,15 @@ export const ReportsScreen: React.FC = () => {
 
   const operatingExpensesTotal = useMemo(
     () =>
-      filteredOperations
-        .filter(
-          (op) =>
-            !op.isIncome &&
-            !op.isTransfer &&
-            !op.title.toLowerCase().includes('achat') &&
-            !op.title.toLowerCase().includes('perte')
-        )
+      store.operations
+        .filter((op) => {
+          if (op.isIncome || op.isTransfer) return false;
+          if (!op.title.toLowerCase().startsWith('dépense opex')) return false;
+          if (!matchesDateRange(op.date)) return false;
+          return matchesContact(`${op.beneficiary || ''} ${op.notes || ''}`);
+        })
         .reduce((sum, op) => sum + op.amount, 0),
-    [filteredOperations]
+    [store.operations, startDate, endDate, selectedContactId, selectedContact]
   );
 
   // Entrées à recevoir & Sorties à payer (toutes opérations à crédit / solde restant)
@@ -770,7 +779,7 @@ export const ReportsScreen: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {(() => {
               const revenue = totalSalesAmount > 0 ? totalSalesAmount : incomeTotal;
-              const cogs = totalPurchasesAmount;
+              const cogs = soldGoldPurchaseSummary.totalSoldGoldPurchaseCostXaf;
               const grossProfit = revenue - cogs;
               const grossMarginPct = revenue > 0 ? ((grossProfit / revenue) * 100).toFixed(1) : '0.0';
               const opex = operatingExpensesTotal;
@@ -797,7 +806,9 @@ export const ReportsScreen: React.FC = () => {
                     <div className="text-xl font-black text-amber-700">
                       {formatMoney(cogs)} FCFA
                     </div>
-                    <div className="text-[11px] text-amber-600 mt-1">Coût des achats d'or</div>
+                    <div className="text-[11px] text-amber-600 mt-1">
+                      Coût des achats d'or déjà vendu
+                    </div>
                   </div>
 
                   <div className="p-4 rounded-xl bg-[#FAF8F3] border border-[#E8D8BE]">
