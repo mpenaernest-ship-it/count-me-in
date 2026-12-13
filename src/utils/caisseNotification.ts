@@ -144,12 +144,19 @@ export const buildCaisseOperationMessage = ({
 
 export interface StoreLedgerSnapshot {
   contacts: Contact[];
+  //Acheteur
   purchases: PurchaseRecord[];
+  //vendeur
   saleRecords: SaleRecord[];
+  //Pret
   loans: PartnershipLoan[];
+  //Operation
   operations: LedgerEntry[];
+  // Echange devise
   currencyStockMovements: CurrencyStockMovement[];
+  //Gestion d'or
   goldCurrencyMovements: CurrencyStockMovement[];
+  //la devise de la monaie
   officialUsdRate?: number;
 }
 
@@ -213,12 +220,15 @@ export const computeContactNetPositionXaf = (
       .map((p) => `op-${p.id.slice('purch-'.length)}`)
   );
 
+  //personnalisation de la devise d"echange
   const matchedCurrency = [
     ...snapshot.currencyStockMovements,
     ...snapshot.goldCurrencyMovements.filter(
       (m) => m.type === 'Achat devise d’or' || m.type === 'Vente devise d’or'
     ),
   ].filter((m) => matches(m.contact) || matches(m.label));
+
+  //Personnalisation de la vente d'or
 
   const matchedSales = snapshot.saleRecords.filter(
     (s) =>
@@ -359,6 +369,7 @@ export const sendCaisseWhatsAppNotification = async (
       manualWhatsAppUrl,
     };
   }
+  //  Configuration d"envoie de messsage  automatique
 
   try {
     const res = await WhatsAppDirectService.sendText(cleanPhone, messageText);

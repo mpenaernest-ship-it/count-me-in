@@ -2362,6 +2362,39 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     cashAccountName,
   ]);
 
+  const caisseReportLines = useMemo(() => {
+    const lines = [
+      ...apercuLedger.deposits.map((item) => ({
+        id: item.id,
+        date: item.date,
+        sortTime: parseLedgerDate(item.date, item.op?.createdAt).getTime(),
+        service: item.op?.title || 'DÉPÔT',
+        description: `${item.contact}${item.motif ? ` · ${item.motif}` : ''}`,
+        reference: item.op?.reference || item.op?.id || '',
+        credit: item.amount,
+        debit: 0,
+        account: item.account,
+      })),
+      ...apercuLedger.withdrawals.map((item) => ({
+        id: item.id,
+        date: item.date,
+        sortTime: parseLedgerDate(item.date, item.op?.createdAt).getTime(),
+        service: item.op?.title || (item.isOpex ? 'DÉPENSE' : 'RETRAIT'),
+        description: `${item.isOpex ? 'OPEX · ' : ''}${item.contact}${item.motif ? ` · ${item.motif}` : ''}`,
+        reference: item.op?.reference || item.op?.id || '',
+        credit: 0,
+        debit: item.amount,
+        account: item.account,
+      })),
+    ].sort((a, b) => a.sortTime - b.sortTime);
+
+    let runningBalance = 0;
+    return lines.map((line) => {
+      runningBalance += line.credit - line.debit;
+      return { ...line, runningBalance };
+    });
+  }, [apercuLedger]);
+
   const cashBalanceOperationLines = useMemo(() => {
     const lines = store.operations.flatMap((op) => {
       const classified = classifyOperationForAccount(op, caisseSourceAccount);
@@ -7177,98 +7210,44 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           maxWidth="max-w-4xl"
           printMode={true}
         >
-          <div className="space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-[#192A24] pb-4">
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-widest text-[#AA6B0B]">
-                  CAMSGOLD · Trésorerie
-                </div>
-                <h2 className="text-xl font-bold text-[#192A24]">
-                  {apercuLedger.hasContactFilter
-                    ? `Situation Compte Source · ${selectedContactPosition?.name || contactSearchContext.matchedContact?.name || caisseContact.trim()}`
-                    : 'Rapport de la caisse'}
-                </h2>
-                <div className="text-xs text-[#7D8176] mt-0.5">
-                  Trésorerie :{' '}
-                  <strong className="text-[#192A24]">
-                    {apercuLedger.hasContactFilter && contactAllAccounts ? 'Tous comptes' : caisseSourceAccount}
-                  </strong>
-                  {apercuLedger.hasContactFilter ? (
-                    <>
-                      {' · '}Compte Source :{' '}
-                      <strong className="text-[#192A24]">
-                        {selectedContactPosition?.name || contactSearchContext.matchedContact?.name || caisseContact.trim()}
-                      </strong>
-                      {contactSearchContext.matchedContact?.phone
-                        ? ` (${contactSearchContext.matchedContact.phone})`
-                        : ''}
-                      {contactSearchContext.matchedContact?.reference
-                        ? ` · ${contactSearchContext.matchedContact.reference}`
-                        : ''}
-                    </>
-                  ) : null}
-                  {' · '}Édité le {formatDateTime(new Date())}
-                </div>
+          <div className="space-y-4 report-print-area">
+            <div className="border-b-2 border-[#192A24] pb-3">
+              <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#AA6B0B]">
+                CAMSGOLD · Trésorerie
               </div>
-              <div className="text-left sm:text-right">
-                <div className="text-[11px] text-[#7D8176]">
-                  {apercuLedger.hasContactFilter && selectedContactPosition
-                    ? selectedContactPosition.netPositionXaf >= 0
-                      ? 'Possède chez nous / On doit'
-                      : 'Le contact nous doit'
-                    : apercuLedger.hasContactFilter
-                    ? 'Solde net contact'
-                    : 'Solde actuel du compte'}
-                </div>
-                <div className="text-lg font-mono tabular-nums font-bold text-[#192A24]">
-                  {apercuLedger.hasContactFilter &&
-                  (selectedContactPosition
-                    ? selectedContactPosition.netPositionXaf
-                    : apercuLedger.netBalance) >= 0
-                    ? '+'
-                    : ''}
-                  {formatMoney(
-                    apercuLedger.hasContactFilter && selectedContactPosition
-                      ? selectedContactPosition.netPositionXaf
-                      : apercuLedger.hasContactFilter
-                      ? apercuLedger.netBalance
-                      : store.bankBalances[caisseSourceAccount] ?? 0
-                  )}{' '}
-                  FCFA
-                </div>
-              </div>
+              <h2 className="text-xl font-black text-[#192A24]">
+                {apercuLedger.hasContactFilter
+                  ? `Situation Compte Source · ${selectedContactPosition?.name || contactSearchContext.matchedContact?.name || caisseContact.trim()}`
+                  : 'Rapport de la caisse'}
+              </h2>
             </div>
 
-            {/* Synthèse */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#FAF8F3] border border-[#E8D8BE] rounded-xl p-4">
-              <div>
-                <div className="text-[11px] text-[#7D8176]">Total Dépôts</div>
-                <div className="text-sm font-mono tabular-nums font-bold text-emerald-700">
-                  +{formatMoney(apercuLedger.totalDepot)} FCFA
-                </div>
+            <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-xs border border-[#192A24] p-3">
+              <div className="flex gap-2">
+                <span className="font-bold text-[#192A24]">Numéro de compte</span>
+                <span className="font-mono">{apercuLedger.hasContactFilter && contactAllAccounts ? 'TOUS-COMPTES' : caisseSourceAccount}</span>
               </div>
-              <div>
-                <div className="text-[11px] text-[#7D8176]">Total Retraits</div>
-                <div className="text-sm font-mono tabular-nums font-bold text-red-700">
-                  -{formatMoney(apercuLedger.totalRetrait)} FCFA
-                </div>
+              <div className="flex gap-2"><span className="font-bold">Agence</span><span>CAMS GOLD</span></div>
+              <div className="flex gap-2">
+                <span className="font-bold">Type de compte</span>
+                <span>{apercuLedger.hasContactFilter ? 'Compte source' : 'Trésorerie'}</span>
               </div>
-              <div>
-                <div className="text-[11px] text-[#7D8176]">Dont Dépenses OPEX</div>
-                <div className="text-sm font-mono tabular-nums font-bold text-[#192A24]">
-                  {formatMoney(apercuLedger.totalOpex)} FCFA
-                </div>
+              <div className="flex gap-2"><span className="font-bold">Devise</span><span>XAF</span></div>
+              <div className="flex gap-2">
+                <span className="font-bold">Total Crédit</span>
+                <span className="font-mono font-bold">{formatMoney(apercuLedger.totalDepot)} FCFA</span>
               </div>
-              <div>
-                <div className="text-[11px] text-[#7D8176]">Cash net (Dépôt − Retrait)</div>
-                <div
-                  className={`text-sm font-mono tabular-nums font-bold ${
-                    apercuLedger.netBalance < 0 ? 'text-red-700' : 'text-emerald-700'
-                  }`}
-                >
-                  {apercuLedger.netBalance >= 0 ? '+' : ''}
-                  {formatMoney(apercuLedger.netBalance)} FCFA
-                </div>
+              <div className="flex gap-2">
+                <span className="font-bold">Total Débit</span>
+                <span className="font-mono font-bold">{formatMoney(apercuLedger.totalRetrait)} FCFA</span>
+              </div>
+              <div className="flex gap-2">
+                <span className="font-bold">Solde de caisse</span>
+                <span className="font-mono font-bold">{formatMoney(apercuLedger.netBalance)} FCFA</span>
+              </div>
+              <div className="flex gap-2">
+                <span className="font-bold">Date de clôture</span>
+                <span>{formatDateTime(new Date())}</span>
               </div>
             </div>
 
@@ -7320,71 +7299,56 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
               </div>
             )}
 
-            {/* Tableau Compte en T complet */}
-            <div className="border border-[#E8D8BE] rounded-xl overflow-hidden">
-              <div className="grid grid-cols-2 border-b border-[#E8D8BE] bg-[#FAF8F3] text-xs font-bold text-[#192A24]">
-                <div className="py-2.5 px-3 border-r border-[#E8D8BE] flex items-center justify-between">
-                  <span>Dépôt ({apercuLedger.deposits.length})</span>
-                  <span className="font-mono tabular-nums text-emerald-700">
-                    +{formatMoney(apercuLedger.totalDepot)} F
-                  </span>
-                </div>
-                <div className="py-2.5 px-3 flex items-center justify-between">
-                  <span>Retrait ({apercuLedger.withdrawals.length})</span>
-                  <span className="font-mono tabular-nums text-red-700">
-                    -{formatMoney(apercuLedger.totalRetrait)} F
-                  </span>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2">
-                <div className="border-r border-[#E8D8BE] divide-y divide-[#F3EBDC]">
-                  {apercuLedger.deposits.length === 0 ? (
-                    <div className="p-4 text-xs text-[#7D8176] text-center">Aucun dépôt</div>
-                  ) : (
-                    apercuLedger.deposits.map((item) => (
-                      <div key={item.id} className="p-2.5 flex items-baseline justify-between gap-2 text-xs">
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[#192A24] truncate">{item.contact}</div>
-                          <div className="text-[11px] text-[#7D8176] truncate">
-                            {item.date} · {item.motif}
-                            {apercuLedger.hasContactFilter && contactAllAccounts && item.account
-                              ? ` · ${item.account}`
-                              : ''}
-                          </div>
-                        </div>
-                        <span className="font-mono tabular-nums font-bold text-emerald-700 shrink-0">
-                          +{formatMoney(item.amount)}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="divide-y divide-[#F3EBDC]">
-                  {apercuLedger.withdrawals.length === 0 ? (
-                    <div className="p-4 text-xs text-[#7D8176] text-center">Aucun retrait</div>
-                  ) : (
-                    apercuLedger.withdrawals.map((item) => (
-                      <div key={item.id} className="p-2.5 flex items-baseline justify-between gap-2 text-xs">
-                        <div className="min-w-0">
-                          <div className="font-semibold text-[#192A24] truncate">
-                            {item.isOpex ? `OPEX · ${item.contact}` : item.contact}
-                          </div>
-                          <div className="text-[11px] text-[#7D8176] truncate">
-                            {item.date} · {item.motif}
-                            {apercuLedger.hasContactFilter && contactAllAccounts && item.account
-                              ? ` · ${item.account}`
-                              : ''}
-                          </div>
-                        </div>
-                        <span className="font-mono tabular-nums font-bold text-red-700 shrink-0">
-                          -{formatMoney(item.amount)}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
+            <div>
+              <h3 className="bg-[#192A24] text-white px-3 py-2 text-xs font-bold uppercase tracking-wider">
+                Relevé de compte
+              </h3>
+              <div className="overflow-x-auto border border-[#192A24] border-t-0">
+                <table className="w-full border-collapse text-[11px]">
+                  <thead>
+                    <tr className="bg-[#DDEAE8] text-[#192A24]">
+                      <th className="border border-[#9FB0AE] px-2 py-2 text-left">Date</th>
+                      <th className="border border-[#9FB0AE] px-2 py-2 text-left">Service</th>
+                      <th className="border border-[#9FB0AE] px-2 py-2 text-left">Description</th>
+                      <th className="border border-[#9FB0AE] px-2 py-2 text-left">Numéro de référence</th>
+                      <th className="border border-[#9FB0AE] px-2 py-2 text-right">Crédit</th>
+                      <th className="border border-[#9FB0AE] px-2 py-2 text-right">Débit</th>
+                      <th className="border border-[#9FB0AE] px-2 py-2 text-right">Solde</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {caisseReportLines.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="border border-[#9FB0AE] px-3 py-8 text-center text-[#7D8176]">
+                          Aucune opération sur la période sélectionnée.
+                        </td>
+                      </tr>
+                    ) : (
+                      caisseReportLines.map((line) => (
+                        <tr key={line.id} className="odd:bg-white even:bg-[#F2F7F6]">
+                          <td className="border border-[#9FB0AE] px-2 py-1.5 whitespace-nowrap">{line.date}</td>
+                          <td className="border border-[#9FB0AE] px-2 py-1.5 font-bold uppercase">{line.service}</td>
+                          <td className="border border-[#9FB0AE] px-2 py-1.5">
+                            <div className="font-semibold">{line.description}</div>
+                            {contactAllAccounts && (
+                              <div className="text-[10px] text-[#6B7775]">{line.account}</div>
+                            )}
+                          </td>
+                          <td className="border border-[#9FB0AE] px-2 py-1.5 font-mono break-all">{line.reference}</td>
+                          <td className="border border-[#9FB0AE] px-2 py-1.5 text-right font-mono font-bold text-emerald-700">
+                            {line.credit > 0 ? formatMoney(line.credit) : ''}
+                          </td>
+                          <td className="border border-[#9FB0AE] px-2 py-1.5 text-right font-mono font-bold text-red-700">
+                            {line.debit > 0 ? formatMoney(line.debit) : ''}
+                          </td>
+                          <td className={`border border-[#9FB0AE] px-2 py-1.5 text-right font-mono font-bold ${line.runningBalance < 0 ? 'text-red-700' : 'text-[#192A24]'}`}>
+                            {formatMoney(line.runningBalance)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
 

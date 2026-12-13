@@ -1616,6 +1616,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   partnershipCashMovementsSnapshotRef.current = partnershipCashMovements;
   loansSnapshotRef.current = loans;
   const hasAutoReconciledSoldStockRef = useRef(false);
+  const unsoldStockReconciliationSignatureRef = useRef<string | null>(null);
   const hasPushedUnsyncedCurrencyRef = useRef(false);
   const currencySnapshotRef = useRef({
     currencyBalances,
@@ -1644,6 +1645,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hasSyncedPartnershipCashMovementsRef.current = false;
       hasSyncedLoansRef.current = false;
       hasAutoReconciledSoldStockRef.current = false;
+      unsoldStockReconciliationSignatureRef.current = null;
       hasPushedUnsyncedCurrencyRef.current = false;
       return;
     }
@@ -4197,12 +4199,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   useEffect(() => {
-    if (!isSignedIn || hasAutoReconciledSoldStockRef.current) return;
+    if (!isSignedIn) return;
     if (!hasSyncedPurchasesRef.current || !hasSyncedStockRef.current || !hasSyncedSalesRef.current) return;
-    if (purchases.length === 0 || saleRecords.length === 0) return;
 
     const unsoldPurchases = getUnsoldPurchases(purchases, saleRecords, stockMovements);
-    if (unsoldPurchases.length > 0) return;
+    if (unsoldPurchases.length > 0) {
+      const currentOunces = calculateFineGoldStockOunces(stockMovements);
+      const expectedFineGrams = unsoldPurchases.reduce((sum, purchase) => {
+        const karat = purchase.karat ? goldKaratValue(purchase.karat) : null;
+        const netWeight =
+          purchase.netWeightGrams ??
+          Math.max(0, (purchase.grossWeightGrams || 0) - (purchase.nonGoldWeightGrams || 0));
+        if (!karat || netWeight <= 0 || !Number.isFinite(netWeight)) return sum;
+        return sum + (netWeight * karat) / 24;
+      }, 0);
+      const expectedOunces = expectedFineGrams / TROY_OUNCE_IN_GRAMS;
+
+      if (Math.abs(currentOunces - expectedOunces) <= 0.005) {
+        unsoldStockReconciliationSignatureRef.current = null;
+        return;
+      }
+
+      const reconciliationSignature = JSON.stringify({
+        purchaseIds: unsoldPurchases.map((purchase) => purchase.id).sort(),
+        stockIds: stockMovements.map((movement) => movement.id).sort(),
+      });
+      if (unsoldStockReconciliationSignatureRef.current === reconciliationSignature) return;
+      unsoldStockReconciliationSignatureRef.current = reconciliationSignature;
+
+      const corrections = buildGoldStockReconciliationMovements(
+        stockMovements,
+        purchases,
+        saleRecords
+      );
+      if (corrections.length > 0) {
+        corrections.forEach((movement) => FirebaseSyncService.saveStockMovement(movement));
+        setStockMovements((previous) => [...corrections, ...previous]);
+      }
+      return;
+    }
+
+    unsoldStockReconciliationSignatureRef.current = null;
+    if (hasAutoReconciledSoldStockRef.current) return;
+    if (purchases.length === 0 || saleRecords.length === 0) return;
 
     const remainingOunces = calculateFineGoldStockOunces(stockMovements);
     if (remainingOunces <= 0.005) return;
@@ -4558,7 +4597,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const linkedGoldCurrencyMovements = goldCurrencyMovements.filter(
       (movement) =>
-        movement.referenceId === sale.reference && movement.type === 'Encaissement vente or'
+        movement.referenceId === sale.reference ||
+        movement.label?.toLowerCase().includes(sale.reference.toLowerCase())
     );
     if (linkedGoldCurrencyMovements.length > 0) {
       const nextBalances = { ...goldCurrencyBalances };

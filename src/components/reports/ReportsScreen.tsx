@@ -1444,14 +1444,26 @@ export const ReportsScreen: React.FC = () => {
         printMode={true}
       >
         {(() => {
-          const revenue = totalSalesAmount > 0 ? totalSalesAmount : incomeTotal;
-          const cogs = totalPurchasesAmount;
-          const grossProfit = revenue - cogs;
-          const grossMarginPct = revenue > 0 ? ((grossProfit / revenue) * 100).toFixed(1) : '0.0';
-          const opex = operatingExpensesTotal;
-          const netIncome = grossProfit - opex - lossesTotal;
           const cashFlows = incomeTotal - expensesTotal;
-          const endingCash = store.totalTreasury;
+          const reportLines = [...filteredOperations]
+            .sort((a, b) => {
+              const first = parseDateValue(a.date)?.getTime() ?? 0;
+              const second = parseDateValue(b.date)?.getTime() ?? 0;
+              return first - second;
+            })
+            .map((operation) => {
+              const isCredit = Boolean(operation.isIncome && !operation.isTransfer);
+              return {
+                operation,
+                credit: isCredit ? operation.amount : 0,
+                debit: isCredit ? 0 : operation.amount,
+              };
+            });
+          let runningBalance = 0;
+          const reportLinesWithBalance = reportLines.map((line) => {
+            runningBalance += line.credit - line.debit;
+            return { ...line, runningBalance };
+          });
 
           return (
             <div className="space-y-6 text-[#192A24]">
@@ -1486,9 +1498,9 @@ export const ReportsScreen: React.FC = () => {
               </div>
 
               {/* Document imprimable */}
-              <div className="bg-white p-4 sm:p-6 rounded-2xl border border-[#E8D8BE] print:border-0 print:p-0 space-y-6">
+              <div className="report-print-area bg-white p-4 sm:p-6 rounded-2xl border border-[#E8D8BE] print:border-0 print:p-0 space-y-6">
                 {/* En-tête document */}
-                <div className="flex flex-wrap justify-between items-start gap-4 border-b-2 border-[#192A24] pb-4">
+                <div className="border-b-2 border-[#192A24] pb-4">
                   <div>
                     <div className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#AA6B0B]">
                       CAMS GOLD · COMPTOIR D’OR &amp; CHANGE
@@ -1502,105 +1514,40 @@ export const ReportsScreen: React.FC = () => {
                       {selectedContact ? ` · Contact : ${selectedContact.name}` : ''}
                     </p>
                   </div>
-                  <div className="text-right text-xs text-[#555B54] space-y-0.5">
-                    <div>
-                      Édité le : <strong>{new Date().toLocaleString('fr-FR')}</strong>
-                    </div>
-                    <div>
-                      Opérateur : <strong>{store.userName}</strong>
-                    </div>
-                    <div>
-                      Période :{' '}
-                      <strong>
-                        {startDate || endDate
-                          ? `${startDate || 'Début'} au ${endDate || 'Aujourd’hui'}`
-                          : 'Cumul complet'}
-                      </strong>
-                    </div>
-                  </div>
                 </div>
 
-                {/* 1. Indicateurs Exécutifs */}
-                <div className="space-y-2.5">
-                  <h3 className="text-xs font-black uppercase tracking-wider text-[#192A24] border-b border-[#E8D8BE] pb-1">
-                    1. Synthèse Financière &amp; Trésorerie
-                  </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                    <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50">
-                      <div className="text-[10px] font-bold text-emerald-800 uppercase">Revenus</div>
-                      <div className="text-base font-black text-emerald-700">
-                        {formatMoney(revenue)} FCFA
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/50">
-                      <div className="text-[10px] font-bold text-amber-800 uppercase">
-                        Coût achats (COGS)
-                      </div>
-                      <div className="text-base font-black text-amber-700">
-                        {formatMoney(cogs)} FCFA
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl border border-[#E8D8BE] bg-[#FAF8F3]">
-                      <div className="text-[10px] font-bold text-[#7D8176] uppercase">
-                        Marge Brute ({grossMarginPct}%)
-                      </div>
-                      <div
-                        className={`text-base font-black ${
-                          grossProfit >= 0 ? 'text-[#192A24]' : 'text-red-700'
-                        }`}
-                      >
-                        {formatMoney(grossProfit)} FCFA
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="text-[10px] font-bold text-slate-700 uppercase">
-                        Résultat Net
-                      </div>
-                      <div
-                        className={`text-base font-black ${
-                          netIncome >= 0 ? 'text-emerald-700' : 'text-red-700'
-                        }`}
-                      >
-                        {formatMoney(netIncome)} FCFA
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl border border-rose-200 bg-rose-50/50">
-                      <div className="text-[10px] font-bold text-rose-800 uppercase">
-                        Charges (Opex)
-                      </div>
-                      <div className="text-sm font-black text-rose-700">
-                        {formatMoney(opex)} FCFA
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl border border-orange-200 bg-orange-50/50">
-                      <div className="text-[10px] font-bold text-orange-800 uppercase">
-                        Pertes / Fonte
-                      </div>
-                      <div className="text-sm font-black text-orange-700">
-                        {formatMoney(lossesTotal)} FCFA
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl border border-blue-200 bg-blue-50/50">
-                      <div className="text-[10px] font-bold text-blue-800 uppercase">
-                        Flux Trésorerie
-                      </div>
-                      <div
-                        className={`text-sm font-black ${
-                          cashFlows >= 0 ? 'text-blue-700' : 'text-red-700'
-                        }`}
-                      >
-                        {cashFlows >= 0 ? '+' : ''}
-                        {formatMoney(cashFlows)} FCFA
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-xl border border-[#E8D8BE] bg-[#FAF8F3]">
-                      <div className="text-[10px] font-bold text-[#7D8176] uppercase">
-                        Trésorerie Actuelle
-                      </div>
-                      <div className="text-sm font-black text-[#192A24]">
-                        {formatMoney(endingCash)} FCFA
-                      </div>
-                    </div>
+                <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-xs border border-[#192A24] p-3">
+                  <div className="flex gap-2">
+                    <span className="font-bold">Numéro de compte</span>
+                    <span className="font-mono">{selectedContact?.reference || 'ACTIVITE-GLOBALE'}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="font-bold">Agence</span>
+                    <span>CAMS GOLD</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="font-bold">Type de compte</span>
+                    <span>{selectedContact ? 'Compte client' : 'Rapport opérationnel'}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="font-bold">Devise</span>
+                    <span>XAF</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="font-bold">Total Crédit</span>
+                    <span className="font-mono font-bold">{formatMoney(incomeTotal)} FCFA</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="font-bold">Total Débit</span>
+                    <span className="font-mono font-bold">{formatMoney(expensesTotal)} FCFA</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="font-bold">Solde</span>
+                    <span className="font-mono font-bold">{formatMoney(cashFlows)} FCFA</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <span className="font-bold">Date de clôture</span>
+                    <span>{new Date().toLocaleString('fr-FR')}</span>
                   </div>
                 </div>
 
@@ -1665,48 +1612,45 @@ export const ReportsScreen: React.FC = () => {
                   </div>
                 </div>
 
-                {/* 4. Détail des opérations */}
+                {/* 4. Relevé des opérations */}
                 <div className="space-y-2">
-                  <h3 className="text-xs font-black uppercase tracking-wider text-[#192A24] border-b border-[#E8D8BE] pb-1">
-                    4. Journal des Opérations ({filteredOperations.length})
+                  <h3 className="bg-[#192A24] text-white px-3 py-2 text-xs font-black uppercase tracking-wider">
+                    4. Relevé de compte ({filteredOperations.length})
                   </h3>
                   {filteredOperations.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-gray-500 border border-[#E8D8BE] rounded-xl">
+                    <div className="p-6 text-center text-xs text-gray-500 border border-[#192A24]">
                       Aucune opération enregistrée pour les critères sélectionnés.
                     </div>
                   ) : (
-                    <table className="w-full text-left border-collapse text-[11px]">
+                    <table className="w-full text-left border-collapse text-[11px] border border-[#192A24]">
                       <thead>
-                        <tr className="bg-[#FAF8F3] border-b border-[#E8D8BE] text-[#7D8176]">
-                          <th className="py-2 px-2.5">Date</th>
-                          <th className="py-2 px-2.5">Opération</th>
-                          <th className="py-2 px-2.5">Détails / Compte</th>
-                          <th className="py-2 px-2.5">Nature</th>
-                          <th className="py-2 px-2.5 text-right">Montant (FCFA)</th>
-                          <th className="py-2 px-2.5 text-right">Statut</th>
+                        <tr className="bg-[#DDEAE8] text-[#192A24]">
+                          <th className="border border-[#9FB0AE] py-2 px-2">Date</th>
+                          <th className="border border-[#9FB0AE] py-2 px-2">Service</th>
+                          <th className="border border-[#9FB0AE] py-2 px-2">Description</th>
+                          <th className="border border-[#9FB0AE] py-2 px-2">Numéro de référence</th>
+                          <th className="border border-[#9FB0AE] py-2 px-2 text-right">Crédit</th>
+                          <th className="border border-[#9FB0AE] py-2 px-2 text-right">Débit</th>
+                          <th className="border border-[#9FB0AE] py-2 px-2 text-right">Solde</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#F3EBDC]">
-                        {filteredOperations.map((op) => (
-                          <tr key={op.id}>
-                            <td className="py-1.5 px-2.5 text-gray-600">{op.date}</td>
-                            <td className="py-1.5 px-2.5 font-bold text-[#192A24]">{op.title}</td>
-                            <td className="py-1.5 px-2.5 text-gray-600">{op.subtitle}</td>
-                            <td className="py-1.5 px-2.5">
-                              {op.isIncome
-                                ? 'Crédit'
-                                : op.isClientTransfer
-                                  ? 'Virement client'
-                                  : op.isTransfer
-                                    ? 'Appro'
-                                    : 'Débit'}
+                      <tbody>
+                        {reportLinesWithBalance.map(({ operation, credit, debit, runningBalance }) => (
+                          <tr key={operation.id} className="odd:bg-white even:bg-[#F2F7F6]">
+                            <td className="border border-[#9FB0AE] py-1.5 px-2 whitespace-nowrap">{operation.date}</td>
+                            <td className="border border-[#9FB0AE] py-1.5 px-2 font-bold uppercase">{operation.title}</td>
+                            <td className="border border-[#9FB0AE] py-1.5 px-2">{operation.subtitle}</td>
+                            <td className="border border-[#9FB0AE] py-1.5 px-2 font-mono break-all">
+                              {operation.reference || operation.id}
                             </td>
-                            <td className="py-1.5 px-2.5 text-right font-black">
-                              {op.isIncome ? '+ ' : ''}
-                              {formatMoney(op.amount)}
+                            <td className="border border-[#9FB0AE] py-1.5 px-2 text-right font-mono font-bold text-emerald-700">
+                              {credit > 0 ? formatMoney(credit) : ''}
                             </td>
-                            <td className="py-1.5 px-2.5 text-right text-gray-500">
-                              {op.isProcessed ? 'Validé' : 'En attente'}
+                            <td className="border border-[#9FB0AE] py-1.5 px-2 text-right font-mono font-bold text-red-700">
+                              {debit > 0 ? formatMoney(debit) : ''}
+                            </td>
+                            <td className={`border border-[#9FB0AE] py-1.5 px-2 text-right font-mono font-bold ${runningBalance < 0 ? 'text-red-700' : 'text-[#192A24]'}`}>
+                              {formatMoney(runningBalance)}
                             </td>
                           </tr>
                         ))}
