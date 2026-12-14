@@ -2336,6 +2336,22 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       }
     }
 
+    const compareByDateDescending = (a: ApercuLine, b: ApercuLine) => {
+      const aDate = parseLedgerDate(a.date);
+      const bDate = parseLedgerDate(b.date);
+      const dateDifference =
+        new Date(bDate.getFullYear(), bDate.getMonth(), bDate.getDate()).getTime() -
+        new Date(aDate.getFullYear(), aDate.getMonth(), aDate.getDate()).getTime();
+      if (dateDifference !== 0) return dateDifference;
+
+      const aCreatedAt = a.op?.createdAt ? Date.parse(a.op.createdAt) : 0;
+      const bCreatedAt = b.op?.createdAt ? Date.parse(b.op.createdAt) : 0;
+      return (Number.isFinite(bCreatedAt) ? bCreatedAt : 0) -
+        (Number.isFinite(aCreatedAt) ? aCreatedAt : 0);
+    };
+    deposits.sort(compareByDateDescending);
+    withdrawals.sort(compareByDateDescending);
+
     const totalDepot = deposits.reduce((sum, item) => sum + item.amount, 0);
     const totalRetrait = withdrawals.reduce((sum, item) => sum + item.amount, 0);
     const totalOpex = withdrawals
@@ -2404,7 +2420,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         {
           id: op.id,
           date: op.date,
-          sortTime: parseLedgerDate(op.date, op.createdAt).getTime(),
+          sortTime: parseLedgerDate(op.date).getTime(),
           type: classified.side,
           label: op.title,
           motif: classified.motif,
@@ -2511,7 +2527,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           title: op.title,
           subtitle: `${classified.motif}`,
           date: op.date,
-          sortTime: parseLedgerDate(op.date, op.createdAt).getTime(),
+          sortTime: parseLedgerDate(op.date).getTime(),
           amountXaf: op.amount,
           account: accountLabel,
           editableOp: op,
@@ -2533,7 +2549,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           title: `${p.reference} · ${p.goldCategory}${weight > 0 ? ` · ${formatNumber(weight, 2)} g` : ''}${p.karat ? ` ${p.karat}` : ''}`,
           subtitle: `Réglé : ${formatMoney(paid)} F${remaining > 0 ? ` · Reste : ${formatMoney(remaining)} F` : ' · Soldé'}`,
           date: formatDate(p.purchasedAt),
-          sortTime: new Date(p.purchasedAt).getTime() || 0,
+          sortTime: parseLedgerDate(p.purchasedAt).getTime(),
           amountXaf: p.amount,
           account: payAccount,
           extraTag: p.cancelledAt ? 'Annulé' : remaining > 0 ? `Dû ${formatMoney(remaining)} F` : 'Soldé',
@@ -2561,7 +2577,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           title: `${m.type} · ${m.amount >= 0 ? '+' : ''}${formatNumber(m.amount, 2)} ${m.currency}`,
           subtitle: `${m.rate ? `@ ${formatNumber(m.rate, 2)} FCFA · ` : ''}${m.label}${creditNote}`,
           date: formatDate(m.date),
-          sortTime: new Date(m.date).getTime() || 0,
+          sortTime: parseLedgerDate(m.date).getTime(),
           amountXaf: m.totalXaf || 0,
           account: movAcc,
           extraTag:
@@ -2587,7 +2603,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           title: `${s.reference} · ${formatNumber(s.totalPureOunces, 3)} oz (${formatNumber(s.totalPureWeight24kGrams, 2)} g)`,
           subtitle: `Total $${formatNumber(s.grossRevenueUsd, 2)} · Encaissé ${formatMoney(s.totalWithdrawXaf)} F${s.dueDate && saleRemXaf > 0 ? ` · Éch. ${formatDate(s.dueDate)}` : ''}`,
           date: s.date,
-          sortTime: parseLedgerDate(s.date, s.createdAt).getTime(),
+          sortTime: parseLedgerDate(s.date).getTime(),
           amountXaf: s.grossRevenueXaf || s.totalWithdrawXaf || 0,
           extraTag:
             saleRemXaf > 0
@@ -2669,7 +2685,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           title: op.title,
           subtitle: classified.motif,
           date: op.date,
-          sortTime: parseLedgerDate(op.date, op.createdAt).getTime(),
+          sortTime: parseLedgerDate(op.date).getTime(),
           amountXaf: op.amount,
           account: historyScope === 'account' ? caisseSourceAccount : resolveOpAccount(op),
           editableOp: op,
@@ -2691,7 +2707,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           (item.editableOp?.notes?.toLowerCase().includes(q) ?? false) ||
           (item.editableOp?.reference?.toLowerCase().includes(q) ?? false)
         );
-      });
+      })
+      .sort((a, b) => b.sortTime - a.sortTime);
   }, [
     store.operations,
     searchOpQuery,

@@ -140,6 +140,10 @@ export const ReportsScreen: React.FC = () => {
       if (opType === 'SALE' && !op.title.toLowerCase().includes('vente')) return false;
       if (opType === 'EXCHANGE' && !op.title.toLowerCase().includes('change') && !op.title.toLowerCase().includes('devise')) return false;
       return true;
+    }).sort((a, b) => {
+      const first = parseDateValue(a.date)?.getTime() ?? 0;
+      const second = parseDateValue(b.date)?.getTime() ?? 0;
+      return second - first;
     });
   }, [store.operations, startDate, endDate, selectedContactId, selectedContact, paymentMode, categoryFilter, opType]);
 
@@ -255,13 +259,6 @@ export const ReportsScreen: React.FC = () => {
                 ? (postMeltBar.barWeight || 0) + (postMeltBar.sampleWeight || 0)
                 : 0;
 
-          const postMeltWeight =
-            explicitPostMeltWeight > 0
-              ? explicitPostMeltWeight
-              : !isDirectSale && purchaseWeight > 0 && sale.totalGeneralWeightGrams > 0
-                ? sale.totalGeneralWeightGrams + (sale.totalSampleWeightGrams || 0)
-                : 0;
-
           const lossAlreadyBooked = filteredOperations.some((operation) => {
             const title = operation.title.toLowerCase();
             const isLossOperation =
@@ -271,15 +268,11 @@ export const ReportsScreen: React.FC = () => {
             return isLossOperation && description.includes(sale.reference.toLowerCase());
           });
 
-          const localLostWeight =
-            purchaseWeight > 0 && postMeltWeight > 0
-              ? Math.max(0, purchaseWeight - postMeltWeight)
-              : 0;
           const dubaiLostWeight =
             !isDirectSale && explicitPostMeltWeight > 0 && dubaiBarWeight > 0
-              ? Math.max(0, explicitPostMeltWeight - dubaiBarWeight)
+              ? Math.max(0, dubaiBarWeight - explicitPostMeltWeight)
               : 0;
-          const totalSaleLostWeight = localLostWeight + dubaiLostWeight;
+          const totalSaleLostWeight = dubaiLostWeight;
 
           if (totalSaleLostWeight > 0) {
             const linkedPurchasesCost = linkedPurchases.reduce(
@@ -290,7 +283,7 @@ export const ReportsScreen: React.FC = () => {
               typeof sale.purchaseCostXaf === 'number' && sale.purchaseCostXaf > 0
                 ? sale.purchaseCostXaf
                 : linkedPurchasesCost;
-            const referenceWeight = purchaseWeight > 0 ? purchaseWeight : explicitPostMeltWeight;
+            const referenceWeight = purchaseWeight > 0 ? purchaseWeight : dubaiBarWeight;
 
             let estimatedLossXaf = 0;
             if (!lossAlreadyBooked) {
@@ -1193,7 +1186,9 @@ export const ReportsScreen: React.FC = () => {
               <div className="text-xs font-bold text-rose-800 uppercase">Pertes / Écarts</div>
               <div className="text-xl font-black text-rose-700 mt-1">{formatMoney(lossesTotal)} FCFA</div>
               <div className="text-[11px] text-rose-600 mt-1">
-                Fonte : {formatNumber(meltingLossSummary.weightGrams, 2)} g · valeur estimée au coût d’achat
+                Fonte mesurée : {formatNumber(meltingLossSummary.weightGrams, 2)} g · estimée{' '}
+                {formatMoney(Math.round(meltingLossSummary.amountXaf))} FCFA · écarts saisis{' '}
+                {formatMoney(operationLossesTotal)} FCFA
               </div>
             </div>
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
