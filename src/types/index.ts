@@ -185,6 +185,7 @@ export interface LedgerEntry {
   account?: string;
   isProcessed?: boolean;
   isCompensation?: boolean;
+  isCashNeutral?: boolean;
   settledPurchaseAmountXaf?: number;
   settledPurchaseReferences?: string[];
   clientTransferDetails?: ClientTransferDetails;
@@ -195,6 +196,7 @@ export interface PurchasePayment {
   amount: number;
   paidAt: string;
   method: string;
+  affectsCashBalance?: boolean;
   note?: string;
   account?: string;
 }

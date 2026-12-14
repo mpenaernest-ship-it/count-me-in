@@ -31,6 +31,15 @@
     margin: 7mm;
   }
 
+  @page client-account-statement {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  .client-account-statement {
+    page: client-account-statement;
+  }
+
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;

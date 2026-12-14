@@ -162,7 +162,7 @@ export const PurchasesScreen: React.FC<{
   const [cancelReason, setCancelReason] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [modalActionError, setModalActionError] = useState<string | null>(null);
-  const canSettleInCaisse = store.canAccessService(1, 'cash.depot_retrait');
+  const [purchaseSettlementError, setPurchaseSettlementError] = useState<string | null>(null);
 
   const toggleForm = (open: boolean) => {
     if (!canCreatePurchase) {
@@ -747,6 +747,11 @@ export const PurchasesScreen: React.FC<{
           {successMessage}
         </div>
       )}
+      {purchaseSettlementError && (
+        <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
+          {purchaseSettlementError}
+        </div>
+      )}
 
       {/* New Purchase Form Accordion */}
       {showingForm && canCreatePurchase && (
@@ -1263,28 +1268,41 @@ export const PurchasesScreen: React.FC<{
                         <Download size={14} />
                       </button>
 
-                      {!purchase.cancelledAt && remaining > 0 && (
-                        canSettleInCaisse ? (
-                          <button
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              store.openCashForPayment({
-                                contactName: getPurchaseSupplier(purchase),
-                                targetKey: `gold_purchase:${purchase.id}`,
-                                direction: 'pay_out',
-                                amountXaf: remaining,
-                                note: `Règlement achat or ${purchase.reference}`,
-                              });
+                      {!purchase.cancelledAt && (
+                        <label
+                          onClick={(event) => event.stopPropagation()}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-bold whitespace-nowrap ${
+                            isSettled
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-[#008B62] border-[#008B62] text-white cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSettled}
+                            disabled={isSettled}
+                            onChange={(event) => {
+                              if (!event.currentTarget.checked) return;
+                              setPurchaseSettlementError(null);
+                              try {
+                                store.addPurchasePayment(purchase.id, {
+                                  amount: remaining,
+                                  method: 'Règlement hors caisse',
+                                  note: `Solde achat ${purchase.reference} sans mouvement de caisse`,
+                                  affectsCashBalance: false,
+                                });
+                                setSuccessMessage(`Achat ${purchase.reference} soldé sans mouvement de caisse.`);
+                                setTimeout(() => setSuccessMessage(null), 5000);
+                              } catch (error: unknown) {
+                                setPurchaseSettlementError(
+                                  error instanceof Error ? error.message : String(error)
+                                );
+                              }
                             }}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#008B62] hover:bg-[#007452] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-                          >
-                            Payer dans Caisse
-                          </button>
-                        ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold whitespace-nowrap">
-                            À payer en Caisse
-                          </span>
-                        )
+                            className="h-4 w-4 accent-emerald-700 disabled:cursor-default"
+                          />
+                          <span>{isSettled ? 'Soldé' : 'Solder'}</span>
+                        </label>
                       )}
 
                       {!purchase.cancelledAt && isAdmin && (

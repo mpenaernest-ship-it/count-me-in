@@ -245,7 +245,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const [clientTransferSuccess, setClientTransferSuccess] = useState<string | null>(null);
   const [clientTransferError, setClientTransferError] = useState<string | null>(null);
 
-  // Modal receipt
+  // Modal de reception d'un virement client (enregistrement du reçu bancaire)
   const [receiptEntry, setReceiptEntry] = useState<LedgerEntry | null>(null);
 
   // 3. Versement en Banque (Versement d'espèces de la Caisse vers un compte bancaire d'entreprise)
@@ -508,6 +508,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       let ledgerOpsCount = 0;
 
       for (const op of store.operations) {
+        if (op.isCashNeutral) continue;
         if (matchedPurchaseOpIds.has(op.id)) continue;
         if (
           op.id.startsWith('op-purchpay-') ||
@@ -1343,7 +1344,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           details: settledDesc || caisseMotif.trim() || 'REGLEMENT COMPTE FOURNISSEUR',
           txRef: res.reference,
           beforeBalanceXaf,
-          deltaXaf: -amt,
+          deltaXaf: 0,
         });
       } else if (shouldLinkSettlement && selectedContactPosition) {
         const parsed = parseSettlementTargetKey(
@@ -1379,7 +1380,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           details: settledDesc || caisseMotif.trim() || 'DEPOT ENCAISSEMENT',
           txRef: res.reference,
           beforeBalanceXaf,
-          deltaXaf: amt,
+          deltaXaf: 0,
         });
       } else {
         const res = store.depositCash({
@@ -1481,7 +1482,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         details: settledDesc || caisseMotif.trim() || 'REGLEMENT ACHAT OR',
         txRef: res.reference,
         beforeBalanceXaf,
-        deltaXaf: -amt,
+        deltaXaf: 0,
       });
       setCaisseAmount('');
       setCaisseMotif('');
@@ -1616,7 +1617,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           details: settledDesc || motifLabel || 'RETRAIT REGLEMENT',
           txRef: res.reference,
           beforeBalanceXaf,
-          deltaXaf: -amt,
+          deltaXaf: 0,
         });
       } else {
         const res = store.withdrawCash({
@@ -1779,7 +1780,12 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           (settleDirection === 'collect_in' ? 'DEPOT ENCAISSEMENT' : 'RETRAIT REGLEMENT'),
         txRef: res.reference,
         beforeBalanceXaf,
-        deltaXaf: isComp ? 0 : settleDirection === 'collect_in' ? amt : -amt,
+        deltaXaf:
+          isComp || settleTargetKey !== 'cash_balance'
+            ? 0
+            : settleDirection === 'collect_in'
+            ? amt
+            : -amt,
       });
 
       setCaisseContact(settlingSourceAccount.name);
@@ -1990,6 +1996,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     op: LedgerEntry,
     accountName: string
   ): { side: 'DEPOT' | 'RETRAIT'; isOpex: boolean; contact: string; motif: string } | null => {
+    if (op.isCashNeutral) return null;
     const titleLower = op.title.toLowerCase();
     const subLower = op.subtitle.toLowerCase();
     const isOpex = titleLower.startsWith('dépense');
@@ -2062,7 +2069,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
 
   const classifyOperationForAnyAccount = (
     op: LedgerEntry
-  ): { side: 'DEPOT' | 'RETRAIT'; isOpex: boolean; contact: string; motif: string; account: string } => {
+  ): { side: 'DEPOT' | 'RETRAIT'; isOpex: boolean; contact: string; motif: string; account: string } | null => {
+    if (op.isCashNeutral) return null;
     const titleLower = op.title.toLowerCase();
     const isOpex = titleLower.startsWith('dépense');
     const contact =
@@ -2293,7 +2301,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       for (const purchase of contactCrossModuleData.purchases) {
         if (purchase.cancelledAt) continue;
         (purchase.payments || []).forEach((pay, idx) => {
-          if (pay.method?.startsWith('Imputation')) return;
+          if (pay.method?.startsWith('Imputation') || pay.affectsCashBalance === false) return;
           const payAcc = pay.account || cashAccountName;
           if (!contactAllAccounts && payAcc !== caisseSourceAccount) return;
           withdrawals.push({
@@ -2654,6 +2662,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     // Mode global (aucun contact sélectionné)
     return store.operations
       .map((op): UnifiedHistoryItem | null => {
+        if (op.isCashNeutral) return null;
         const classified =
           historyScope === 'account'
             ? classifyOperationForAccount(op, caisseSourceAccount)
@@ -2921,6 +2930,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const allCaisseFlows = useMemo<CaisseFlowItem[]>(() => {
     const list: CaisseFlowItem[] = [];
     for (const op of store.operations) {
+      if (op.isCashNeutral) continue;
       const parsedDate = parseLedgerDate(op.date, op.createdAt);
       const titleLower = op.title.toLowerCase();
       const subLower = op.subtitle.toLowerCase();
@@ -5507,7 +5517,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                     }}
                     className="w-full px-3 py-2 bg-white rounded-lg border border-[#E8D8BE] text-[11px] font-semibold text-[#192A24]"
                   >
-                    <option value="NONE">— Virement libre (sans imputation directe sur achat) —</option>
+                    <option value="NONE">— Virement libre (sans imputation directe sur achat)</option>
                     <option value="AUTO">
                       Auto : solder les achats d&apos;or ouverts (FIFO ·{' '}
                       {formatMoney(
@@ -7018,73 +7028,91 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                 </div>
               ) : (
                 <div className="max-h-56 overflow-y-auto divide-y divide-[#F3EBDC] border border-[#E8D8BE] rounded-xl bg-[#FFFDF9]">
-                  {linkedCashOpsForEditingSource.map((op) => (
-                    <div
-                      key={op.id}
-                      className="p-2.5 flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-[#192A24] truncate">{op.title}</div>
-                        <div className="text-[11px] text-[#7D8176] truncate">
-                          {op.date} · {op.subtitle}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`font-mono tabular-nums font-bold ${
-                            op.isIncome ? 'text-emerald-700' : 'text-red-700'
-                          }`}
-                        >
-                          {op.isIncome ? '+' : '-'}
-                          {formatMoney(op.amount)} F
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditOp(op)}
-                          className="p-1.5 rounded-lg bg-white border border-[#E8D8BE] hover:bg-amber-50 text-[#192A24] cursor-pointer"
-                          title="Modifier cette opération"
-                        >
-                          <Edit3 size={12} />
-                        </button>
-                        {confirmDeleteLinkedOpId === op.id ? (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                try {
-                                  store.deleteOperation(op.id, true);
-                                  setConfirmDeleteLinkedOpId(null);
-                                } catch (err: unknown) {
-                                  setSourceEditError(
-                                    err instanceof Error ? err.message : String(err)
-                                  );
-                                }
-                              }}
-                              className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold cursor-pointer"
-                            >
-                              Oui
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteLinkedOpId(null)}
-                              className="px-2 py-1 rounded-lg border border-gray-300 text-[10px] font-bold text-gray-600 cursor-pointer"
-                            >
-                              Non
-                            </button>
+                  {linkedCashOpsForEditingSource.map((op) => {
+                    const isRelativeDate = /aujourd|hier/i.test(op.date);
+                    const isNumericDate = /^\d{1,2}[/-]\d{1,2}[/-]\d{4}$/.test(op.date);
+                    const displayDate =
+                      isRelativeDate || isNumericDate
+                        ? formatDate(
+                            parseLedgerDate(
+                              op.date,
+                              isRelativeDate ? op.createdAt : undefined
+                            )
+                          )
+                        : op.date;
+                    const duplicateDatePrefix = `${displayDate} · `;
+                    const displaySubtitle = op.subtitle.startsWith(duplicateDatePrefix)
+                      ? op.subtitle.slice(duplicateDatePrefix.length)
+                      : op.subtitle;
+
+                    return (
+                      <div
+                        key={op.id}
+                        className="p-2.5 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#192A24] truncate">{op.title}</div>
+                          <div className="text-[11px] text-[#7D8176] truncate">
+                            {displayDate} · {displaySubtitle}
                           </div>
-                        ) : (
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`font-mono tabular-nums font-bold ${
+                              op.isIncome ? 'text-emerald-700' : 'text-red-700'
+                            }`}
+                          >
+                            {op.isIncome ? '+' : '-'}
+                            {formatMoney(op.amount)} F
+                          </span>
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteLinkedOpId(op.id)}
-                            className="p-1.5 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 cursor-pointer"
-                            title="Supprimer cette opération"
+                            onClick={() => handleOpenEditOp(op)}
+                            className="p-1.5 rounded-lg bg-white border border-[#E8D8BE] hover:bg-amber-50 text-[#192A24] cursor-pointer"
+                            title="Modifier cette opération"
                           >
-                            <Trash2 size={12} />
+                            <Edit3 size={12} />
                           </button>
-                        )}
+                          {confirmDeleteLinkedOpId === op.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  try {
+                                    store.deleteOperation(op.id, true);
+                                    setConfirmDeleteLinkedOpId(null);
+                                  } catch (err: unknown) {
+                                    setSourceEditError(
+                                      err instanceof Error ? err.message : String(err)
+                                    );
+                                  }
+                                }}
+                                className="px-2 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                Oui
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteLinkedOpId(null)}
+                                className="px-2 py-1 rounded-lg border border-gray-300 text-[10px] font-bold text-gray-600 cursor-pointer"
+                              >
+                                Non
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteLinkedOpId(op.id)}
+                              className="p-1.5 rounded-lg bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 cursor-pointer"
+                              title="Supprimer cette opération"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -7591,10 +7619,10 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                   />
                   <div>
                     <div className="font-bold text-[#192A24]">
-                      Via Caisse / Banque ({settleDirection === 'collect_in' ? 'Dépôt réel' : 'Retrait réel'})
+                      Règlement comptable (sans effet caisse)
                     </div>
                     <div className="text-[11px] text-[#7D8176]">
-                      Enregistre le {settleDirection === 'collect_in' ? 'dépôt' : 'retrait'} dans l&apos;historique de Caisse, met à jour la trésorerie et solde le compte source.
+                      Solde la facture ou la dette choisie sans ajouter ni retirer d&apos;argent dans la caisse.
                     </div>
                   </div>
                 </label>

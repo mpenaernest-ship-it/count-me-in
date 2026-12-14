@@ -31,6 +31,18 @@ type ReportTab = 'analytics' | 'breakdown' | 'receivables' | 'rankings' | 'ledge
 type OperationTypeFilter = 'ALL' | 'INCOME' | 'EXPENSE' | 'TRANSFER' | 'PURCHASE' | 'SALE' | 'EXCHANGE';
 type PaymentModeFilter = 'ALL' | 'CASH' | 'BANK';
 
+interface AccountStatementLine {
+  id: string;
+  timestamp: number | null;
+  order?: number;
+  date: string;
+  service: string;
+  description: string;
+  reference: string;
+  credit: number;
+  debit: number;
+}
+
 function parseDateValue(raw?: string): Date | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -46,9 +58,54 @@ function parseDateValue(raw?: string): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+function getStatementTimestamp(date?: string, createdAt?: string): number | null {
+  const createdTimestamp = createdAt ? new Date(createdAt).getTime() : Number.NaN;
+  if (Number.isFinite(createdTimestamp)) return createdTimestamp;
+
+  const frenchDateMatch = date
+    ?.trim()
+    .match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (frenchDateMatch) {
+    const [, day, month, year, hours = '00', minutes = '00', seconds = '00'] = frenchDateMatch;
+    return new Date(`${year}-${month}-${day}T${hours}:${minutes}:${seconds}`).getTime();
+  }
+
+  const exactTimestamp = date ? new Date(date).getTime() : Number.NaN;
+  if (Number.isFinite(exactTimestamp)) return exactTimestamp;
+
+  return parseDateValue(date)?.getTime() ?? null;
+}
+
 function buildWhatsAppUrl(phone: string, message: string): string {
   const digits = phone.replace(/[^\d+]/g, '').replace(/^\+/, '');
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+function getStatementService(title: string, description: string, isIncome?: boolean): string {
+  const normalizedTitle = title.toLowerCase();
+  const normalizedDescription = description.toLowerCase();
+  const operationText = `${normalizedTitle} ${normalizedDescription}`;
+
+  if (normalizedDescription.includes('retrait') || normalizedTitle.includes('retrait')) {
+    return 'Décaissement';
+  }
+  if (operationText.includes('imputation')) {
+    return isIncome ? 'Encaissement' : 'Décaissement';
+  }
+  if (operationText.includes('achat')) {
+    return operationText.includes('devise') ? 'Achat de devise' : 'Achat d’or';
+  }
+  if (operationText.includes('vente')) {
+    return operationText.includes('devise') ? 'Vente de devise' : 'Vente d’or';
+  }
+  if (operationText.includes('dépense')) return 'Dépense';
+  if (operationText.includes('virement')) return 'Virement';
+  if (operationText.includes('appro')) return 'Approvisionnement';
+  if (operationText.includes('échange') || operationText.includes('change')) return 'Échange de devise';
+  if (operationText.includes('encaisse') || operationText.includes('dépôt')) {
+    return isIncome ? 'Encaissement' : 'Décaissement';
+  }
+  return title;
 }
 
 export const ReportsScreen: React.FC = () => {
@@ -108,7 +165,11 @@ export const ReportsScreen: React.FC = () => {
   const matchesContact = (text?: string) => {
     if (selectedContactId === 'ALL' || !selectedContact) return true;
     const target = (text || '').toLowerCase();
-    return target.includes(selectedContact.name.toLowerCase());
+    if (target.includes(selectedContact.name.toLowerCase())) return true;
+    if (selectedContact.reference && target.includes(selectedContact.reference.toLowerCase())) return true;
+    if (selectedContact.id && target.includes(selectedContact.id.toLowerCase())) return true;
+    const phoneDigits = selectedContact.phone.replace(/\D/g, '');
+    return phoneDigits.length >= 6 && target.replace(/\D/g, '').includes(phoneDigits);
   };
 
   const matchesPaymentMode = (text?: string) => {
@@ -117,6 +178,19 @@ export const ReportsScreen: React.FC = () => {
     const isBank = t.includes('banque') || t.includes('virement') || t.includes('bank') || t.includes('ecobank') || t.includes('uba') || t.includes('bicec') || t.includes('afriland') || t.includes('sgbc');
     if (paymentMode === 'BANK') return isBank;
     return !isBank;
+  };
+
+  const matchesOperationFilters = (op: (typeof store.operations)[number]) => {
+    if (!matchesContact(`${op.title} ${op.subtitle}`)) return false;
+    if (!matchesPaymentMode(`${op.title} ${op.subtitle}`)) return false;
+    if (categoryFilter !== 'ALL' && op.title !== categoryFilter) return false;
+    if (opType === 'INCOME' && (!op.isIncome || op.isTransfer)) return false;
+    if (opType === 'EXPENSE' && (op.isIncome || op.isTransfer)) return false;
+    if (opType === 'TRANSFER' && !op.isTransfer) return false;
+    if (opType === 'PURCHASE' && !op.title.toLowerCase().includes('achat')) return false;
+    if (opType === 'SALE' && !op.title.toLowerCase().includes('vente')) return false;
+    if (opType === 'EXCHANGE' && !op.title.toLowerCase().includes('change') && !op.title.toLowerCase().includes('devise')) return false;
+    return true;
   };
 
   const categories = useMemo(() => {
@@ -130,16 +204,7 @@ export const ReportsScreen: React.FC = () => {
   const filteredOperations = useMemo(() => {
     return store.operations.filter((op) => {
       if (!matchesDateRange(op.date)) return false;
-      if (!matchesContact(`${op.title} ${op.subtitle}`)) return false;
-      if (!matchesPaymentMode(`${op.title} ${op.subtitle}`)) return false;
-      if (categoryFilter !== 'ALL' && op.title !== categoryFilter) return false;
-      if (opType === 'INCOME' && (!op.isIncome || op.isTransfer)) return false;
-      if (opType === 'EXPENSE' && (op.isIncome || op.isTransfer)) return false;
-      if (opType === 'TRANSFER' && !op.isTransfer) return false;
-      if (opType === 'PURCHASE' && !op.title.toLowerCase().includes('achat')) return false;
-      if (opType === 'SALE' && !op.title.toLowerCase().includes('vente')) return false;
-      if (opType === 'EXCHANGE' && !op.title.toLowerCase().includes('change') && !op.title.toLowerCase().includes('devise')) return false;
-      return true;
+      return matchesOperationFilters(op);
     }).sort((a, b) => {
       const first = parseDateValue(a.date)?.getTime() ?? 0;
       const second = parseDateValue(b.date)?.getTime() ?? 0;
@@ -588,7 +653,7 @@ export const ReportsScreen: React.FC = () => {
   };
 
   return (
-    <div className="report-print-area p-4 sm:p-7 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-7 max-w-7xl mx-auto space-y-6">
       <div className="no-print">
         <PageHeading
           eyebrow="Gestion · Synthèse & Analytique"
@@ -1434,31 +1499,414 @@ export const ReportsScreen: React.FC = () => {
       <Modal
         isOpen={showPrintPreview}
         onClose={() => setShowPrintPreview(false)}
-        title="Aperçu du rapport avant impression"
+        title={selectedContact ? `Relevé de compte · ${selectedContact.name}` : 'Aperçu du rapport avant impression'}
         maxWidth="max-w-5xl"
         printMode={true}
       >
         {(() => {
           const cashFlows = incomeTotal - expensesTotal;
-          const reportLines = [...filteredOperations]
-            .sort((a, b) => {
-              const first = parseDateValue(a.date)?.getTime() ?? 0;
-              const second = parseDateValue(b.date)?.getTime() ?? 0;
-              return first - second;
-            })
-            .map((operation) => {
-              const isCredit = Boolean(operation.isIncome && !operation.isTransfer);
-              return {
-                operation,
-                credit: isCredit ? operation.amount : 0,
-                debit: isCredit ? 0 : operation.amount,
-              };
+          const accountStatementLines: AccountStatementLine[] = [];
+          if (selectedContact) {
+            const contactPurchases = store.purchases.filter((purchase) =>
+              matchesContact(
+                [
+                  purchase.supplier,
+                  purchase.supplierReference,
+                  purchase.supplierPhone,
+                  purchase.description,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              )
+            );
+            const activePurchases = contactPurchases.filter((purchase) => !purchase.cancelledAt);
+            const contactSales = store.saleRecords.filter((sale) =>
+              matchesContact(
+                [
+                  sale.clientName,
+                  sale.clientId,
+                  sale.clientReference,
+                  sale.clientPhone,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              )
+            );
+            const contactCurrencyMovements = [
+              ...store.currencyStockMovements,
+              ...store.goldCurrencyMovements,
+            ].filter((movement) => {
+              const type = movement.type.toLowerCase();
+              return (
+                (type.startsWith('achat') || type.startsWith('vente')) &&
+                matchesContact(`${movement.contact || ''} ${movement.label} ${movement.referenceId || ''}`)
+              );
             });
-          let runningBalance = 0;
+            const contactLoans = store.loans.filter((loan) =>
+              matchesContact(`${loan.partnerName} ${loan.partnerId || ''}`)
+            );
+            const activePurchaseReferences = new Set(activePurchases.map((purchase) => purchase.reference));
+            const isCompensation = (...values: Array<string | undefined>) =>
+              /imputation|compensation/i.test(values.filter(Boolean).join(' '));
+            const addStatementLine = (line: AccountStatementLine) => {
+              if (line.credit > 0 || line.debit > 0) accountStatementLines.push(line);
+            };
+            const matchesOperationContact = (operation: (typeof store.operations)[number]) =>
+              matchesContact(
+                [
+                  operation.title,
+                  operation.subtitle,
+                  operation.beneficiary,
+                  operation.depositor,
+                  operation.notes,
+                  operation.reference,
+                  operation.clientTransferDetails?.clientName,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              );
+            const goldCurrencyMovementIds = new Set(
+              store.goldCurrencyMovements.map((movement) => movement.id)
+            );
+            const isMirroredCurrencyOperation = (
+              operation: (typeof store.operations)[number]
+            ) => {
+              const operationKind = operation.id.match(/^op-(g?curbuy|g?cursell|g?curpay)-/i)?.[1];
+              if (!operationKind) return false;
+              const normalizedKind = operationKind.replace(/^g/i, '');
+              const isGoldWalletOperation = operationKind.startsWith('g');
+              const operationTimestamp = getStatementTimestamp(operation.date, operation.createdAt);
+
+              return contactCurrencyMovements.some((movement) => {
+                if (goldCurrencyMovementIds.has(movement.id) !== isGoldWalletOperation) return false;
+                const movementType = movement.type.toLowerCase();
+                if (normalizedKind === 'curbuy' && !movementType.startsWith('achat')) return false;
+                if (normalizedKind === 'cursell' && !movementType.startsWith('vente')) return false;
+                if (
+                  normalizedKind === 'curpay' &&
+                  !movementType.startsWith('achat') &&
+                  !movementType.startsWith('vente')
+                ) {
+                  return false;
+                }
+                if (operation.reference === movement.id) return true;
+                if (normalizedKind === 'curpay') {
+                  return Boolean(
+                    movement.payments?.some(
+                      (payment) =>
+                        payment.paidAt === operation.createdAt &&
+                        payment.amountXaf === operation.amount &&
+                        payment.account === operation.account
+                    )
+                  );
+                }
+
+                const paidXaf = movement.paidXaf ?? (movement.isCredit ? 0 : movement.totalXaf ?? 0);
+                const movementTimestamp = getStatementTimestamp(movement.date);
+                return (
+                  paidXaf === operation.amount &&
+                  (operationTimestamp === null ||
+                    movementTimestamp === null ||
+                    Math.abs(operationTimestamp - movementTimestamp) < 5 * 60 * 1000)
+                );
+              });
+            };
+            const isMirroredSourceOperation = (operation: (typeof store.operations)[number]) => {
+              const purchaseMirror = contactPurchases.some((purchase) => {
+                const originalOperationId = purchase.id.startsWith('purch-')
+                  ? `op-${purchase.id.slice('purch-'.length)}`
+                  : '';
+                return (
+                  (originalOperationId && operation.id === originalOperationId) ||
+                  operation.id.startsWith(`op-purchpay-${purchase.id}-`) ||
+                  (operation.reference === purchase.reference &&
+                    operation.title.toLowerCase().includes('achat d'))
+                );
+              });
+              if (purchaseMirror) return true;
+
+              if (isMirroredCurrencyOperation(operation)) return true;
+
+              if (
+                contactSales.some((sale) => operation.id.startsWith(`op-salepay-${sale.id}-`))
+              ) {
+                return true;
+              }
+
+              return (
+                operation.id.startsWith('op-loanpay-') &&
+                contactLoans.some(
+                  (loan) =>
+                    operation.subtitle?.includes(loan.reference) ||
+                    operation.title.includes(loan.partnerName)
+                )
+              );
+            };
+
+            store.operations.filter(matchesOperationContact).forEach((operation) => {
+              if (isMirroredSourceOperation(operation)) return;
+              const isCredit = Boolean(operation.isIncome && !operation.isTransfer);
+              const linkedPurchaseReferences = operation.settledPurchaseReferences || [];
+              const allSettledPurchasesAreInStatement =
+                linkedPurchaseReferences.length > 0 &&
+                linkedPurchaseReferences.every((reference) => activePurchaseReferences.has(reference));
+              const debitAmount = isCredit
+                ? 0
+                : Math.max(
+                    0,
+                    operation.amount -
+                      (allSettledPurchasesAreInStatement
+                        ? operation.settledPurchaseAmountXaf || 0
+                        : 0)
+                  );
+              addStatementLine({
+                id: operation.id,
+                timestamp: getStatementTimestamp(operation.date, operation.createdAt),
+                order: 1,
+                date: operation.date,
+                service: getStatementService(
+                  operation.title,
+                  operation.subtitle || '',
+                  operation.isIncome
+                ),
+                description: operation.subtitle || operation.title,
+                reference: operation.reference || operation.id,
+                credit: isCredit ? operation.amount : 0,
+                debit: debitAmount,
+              });
+            });
+
+            activePurchases.forEach((purchase) => {
+              addStatementLine({
+                id: `purchase-${purchase.id}`,
+                timestamp: getStatementTimestamp(purchase.purchasedAt),
+                order: 0,
+                date: purchase.purchasedAt,
+                service: 'Achat d’or',
+                description: purchase.description,
+                reference: purchase.reference,
+                credit: purchase.amount,
+                debit: 0,
+              });
+              purchase.payments.forEach((payment, index) => {
+                if (isCompensation(payment.method, payment.account, payment.note)) return;
+                addStatementLine({
+                  id: `purchase-payment-${purchase.id}-${index}`,
+                  timestamp: getStatementTimestamp(payment.paidAt),
+                  order: 1,
+                  date: payment.paidAt,
+                  service: 'Décaissement',
+                  description: `Règlement achat d’or${payment.method ? ` · ${payment.method}` : ''}${payment.account ? ` · ${payment.account}` : ''}${payment.note ? ` · ${payment.note}` : ''}`,
+                  reference: purchase.reference,
+                  credit: 0,
+                  debit: payment.amount,
+                });
+              });
+            });
+
+            contactSales.forEach((sale) => {
+              const saleRate =
+                sale.usdToXafRate && sale.usdToXafRate > 0
+                  ? sale.usdToXafRate
+                  : store.purchaseFormulaConfig.officialUsdRate || 606.85;
+              const grossRevenueXaf =
+                sale.grossRevenueXaf ?? Math.round(sale.grossRevenueUsd * saleRate);
+              const saleDescription = [
+                `Poids brut ${formatNumber(sale.totalGeneralWeightGrams, 2)} g`,
+                `${formatNumber(sale.totalPureWeight24kGrams, 2)} g 24K`,
+                sale.notes,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              addStatementLine({
+                id: `gold-sale-${sale.id}`,
+                timestamp: getStatementTimestamp(sale.date, sale.createdAt),
+                order: 0,
+                date: sale.date,
+                service: 'Vente d’or',
+                description: saleDescription,
+                reference: sale.reference,
+                credit: 0,
+                debit: grossRevenueXaf,
+              });
+              sale.charges.forEach((charge, index) => {
+                const amountXaf = charge.amountXaf ?? Math.round(charge.amountUsd * saleRate);
+                addStatementLine({
+                  id: `gold-sale-charge-${sale.id}-${charge.id || index}`,
+                  timestamp: getStatementTimestamp(charge.date),
+                  order: 1,
+                  date: charge.date,
+                  service: 'Ajustement vente',
+                  description: charge.label,
+                  reference: sale.reference,
+                  credit: amountXaf,
+                  debit: 0,
+                });
+              });
+              sale.advances.forEach((advance, index) => {
+                if (isCompensation(advance.account, advance.label, advance.note)) return;
+                const amountXaf =
+                  advance.amountXaf ?? Math.round(advance.amountUsd * saleRate);
+                addStatementLine({
+                  id: `gold-sale-advance-${sale.id}-${advance.id || index}`,
+                  timestamp: getStatementTimestamp(advance.date),
+                  order: 1,
+                  date: advance.date,
+                  service: 'Encaissement',
+                  description: `${advance.label}${advance.account ? ` · ${advance.account}` : ''}${advance.note ? ` · ${advance.note}` : ''}`,
+                  reference: sale.reference,
+                  credit: amountXaf,
+                  debit: 0,
+                });
+              });
+            });
+
+            contactCurrencyMovements.forEach((movement) => {
+              const isPurchase = movement.type.toLowerCase().startsWith('achat');
+              const isGoldCurrency = movement.type.toLowerCase().includes('or');
+              const totalXaf =
+                movement.totalXaf ??
+                Math.round(Math.abs(movement.amount) * (movement.rate || 0));
+              addStatementLine({
+                id: `currency-movement-${movement.id}`,
+                timestamp: getStatementTimestamp(movement.date),
+                order: 0,
+                date: movement.date,
+                service: isPurchase
+                  ? isGoldCurrency
+                    ? 'Achat devise d’or'
+                    : 'Achat de devise'
+                  : isGoldCurrency
+                    ? 'Vente devise d’or'
+                    : 'Vente de devise',
+                description: [
+                  `${formatNumber(Math.abs(movement.amount), 2)} ${movement.currency}`,
+                  movement.rate ? `Cours ${formatNumber(movement.rate, 2)}` : '',
+                  movement.label,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+                reference: movement.referenceId || movement.id,
+                credit: isPurchase ? totalXaf : 0,
+                debit: isPurchase ? 0 : totalXaf,
+              });
+
+              if (movement.payments?.length) {
+                movement.payments.forEach((payment, index) => {
+                  if (isCompensation(payment.account, payment.note)) return;
+                  addStatementLine({
+                    id: `currency-payment-${movement.id}-${payment.id || index}`,
+                    timestamp: getStatementTimestamp(payment.paidAt),
+                    order: 1,
+                    date: payment.paidAt,
+                    service: isPurchase ? 'Décaissement' : 'Encaissement',
+                    description: `${isPurchase ? 'Règlement achat' : 'Règlement vente'} devise · ${movement.currency}${payment.account ? ` · ${payment.account}` : ''}${payment.note ? ` · ${payment.note}` : ''}`,
+                    reference: movement.referenceId || movement.id,
+                    credit: isPurchase ? 0 : payment.amountXaf,
+                    debit: isPurchase ? payment.amountXaf : 0,
+                  });
+                });
+              } else {
+                const paidXaf =
+                  movement.paidXaf ?? (movement.isCredit ? 0 : totalXaf);
+                if (paidXaf > 0 && !isCompensation(movement.account, movement.label)) {
+                  addStatementLine({
+                    id: `currency-payment-${movement.id}-legacy`,
+                    timestamp: getStatementTimestamp(movement.date),
+                    order: 1,
+                    date: movement.date,
+                    service: isPurchase ? 'Décaissement' : 'Encaissement',
+                    description: `Règlement ${isPurchase ? 'achat' : 'vente'} devise · ${movement.currency}${movement.account ? ` · ${movement.account}` : ''}`,
+                    reference: movement.referenceId || movement.id,
+                    credit: isPurchase ? 0 : paidXaf,
+                    debit: isPurchase ? paidXaf : 0,
+                  });
+                }
+              }
+            });
+
+            contactLoans.forEach((loan) => {
+              const companyBorrows = loan.direction === 'companyBorrows';
+              addStatementLine({
+                id: `loan-${loan.id}`,
+                timestamp: getStatementTimestamp(loan.createdAt),
+                order: 0,
+                date: loan.createdAt,
+                service: companyBorrows ? 'Emprunt reçu' : 'Prêt accordé',
+                description: loan.note || loan.reference,
+                reference: loan.reference,
+                credit: companyBorrows ? loan.principalXaf : 0,
+                debit: companyBorrows ? 0 : loan.principalXaf,
+              });
+              loan.repayments.forEach((repayment, index) => {
+                if (isCompensation(repayment.note)) return;
+                addStatementLine({
+                  id: `loan-repayment-${loan.id}-${repayment.id || index}`,
+                  timestamp: getStatementTimestamp(repayment.paidAt),
+                  order: 1,
+                  date: repayment.paidAt,
+                  service: companyBorrows ? 'Remboursement emprunt' : 'Remboursement prêt',
+                  description: repayment.note || loan.reference,
+                  reference: loan.reference,
+                  credit: companyBorrows ? 0 : repayment.amountXaf,
+                  debit: companyBorrows ? repayment.amountXaf : 0,
+                });
+              });
+            });
+          }
+
+          const operationLines: AccountStatementLine[] = filteredOperations.map((operation) => {
+            const isCredit = Boolean(operation.isIncome && !operation.isTransfer);
+            return {
+              id: operation.id,
+              timestamp: getStatementTimestamp(operation.date, operation.createdAt),
+              date: operation.date,
+              service: operation.title,
+              description: operation.subtitle || operation.title,
+              reference: operation.reference || operation.id,
+              credit: isCredit ? operation.amount : 0,
+              debit: isCredit ? 0 : operation.amount,
+            };
+          });
+          const allLines = selectedContact ? accountStatementLines : operationLines;
+          const startTimestamp = startDate
+            ? new Date(`${startDate}T00:00:00`).getTime()
+            : null;
+          const endTimestamp = endDate
+            ? new Date(`${endDate}T23:59:59.999`).getTime()
+            : null;
+          const reportLines = allLines
+            .filter((line) => {
+              if (line.timestamp === null) return true;
+              if (startTimestamp !== null && line.timestamp < startTimestamp) return false;
+              if (endTimestamp !== null && line.timestamp > endTimestamp) return false;
+              return true;
+            })
+            .sort((a, b) => {
+              const timestampDifference = (a.timestamp ?? 0) - (b.timestamp ?? 0);
+              return timestampDifference || (a.order ?? 1) - (b.order ?? 1) || a.id.localeCompare(b.id);
+            });
+          const openingBalance =
+            selectedContact && startTimestamp !== null
+              ? allLines.reduce((balance, line) => {
+                  if (line.timestamp === null || line.timestamp >= startTimestamp) return balance;
+                  return balance + line.credit - line.debit;
+                }, 0)
+              : 0;
+          const statementCreditTotal = reportLines.reduce((sum, line) => sum + line.credit, 0);
+          const statementDebitTotal = reportLines.reduce((sum, line) => sum + line.debit, 0);
+          let runningBalance = openingBalance;
           const reportLinesWithBalance = reportLines.map((line) => {
             runningBalance += line.credit - line.debit;
             return { ...line, runningBalance };
           });
+          const closingBalance = runningBalance;
+          const statementStartDate = startDate
+            ? formatDate(new Date(`${startDate}T00:00:00`))
+            : 'Depuis le début';
+          const statementEndDate = endDate
+            ? formatDate(new Date(`${endDate}T00:00:00`))
+            : formatDate(new Date());
 
           return (
             <div className="space-y-6 text-[#192A24]">
@@ -1467,10 +1915,13 @@ export const ReportsScreen: React.FC = () => {
                 <div className="flex items-center gap-2 text-xs font-bold text-[#555B54]">
                   <Eye size={15} className="text-[#D39725]" />
                   <span>
-                    Aperçu complet du rapport · {filteredOperations.length} opération(s) ·{' '}
-                    {startDate || endDate
-                      ? `Période ${startDate || '...'} → ${endDate || '...'}`
-                      : 'Toutes dates'}
+                    {selectedContact
+                      ? `Relevé de ${selectedContact.name} · ${reportLines.length} opération(s)`
+                      : `Aperçu complet du rapport · ${filteredOperations.length} opération(s) · ${
+                          startDate || endDate
+                            ? `Période ${startDate || '...'} → ${endDate || '...'}`
+                            : 'Toutes dates'
+                        }`}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1493,28 +1944,77 @@ export const ReportsScreen: React.FC = () => {
               </div>
 
               {/* Document imprimable */}
-              <div className="report-print-area bg-white p-4 sm:p-6 rounded-2xl border border-[#E8D8BE] print:border-0 print:p-0 space-y-6">
+              <div className={`report-print-area bg-white p-4 sm:p-6 rounded-2xl border border-[#E8D8BE] print:border-0 print:p-0 space-y-6 ${selectedContact ? 'client-account-statement' : ''}`}>
                 {/* En-tête document */}
                 <div className="border-b-2 border-[#192A24] pb-4">
                   <div>
                     <div className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-[#AA6B0B]">
-                      CAMS GOLD · COMPTOIR D’OR &amp; CHANGE
+                      CAMS GOLD · D’OR &amp; CHANGE
                     </div>
                     <h2 className="text-xl font-black text-[#192A24] mt-0.5">
-                      Rapport Financier &amp; Opérationnel d’Activité
+                      {selectedContact ? 'Relevé de compte' : 'Rapport Financier & Opérationnel d’Activité'}
                     </h2>
                     <p className="text-xs text-[#555B54] mt-1">
-                      Filtres actifs : Type <strong>{opType}</strong> · Paiement{' '}
-                      <strong>{paymentMode}</strong>
-                      {selectedContact ? ` · Contact : ${selectedContact.name}` : ''}
+                      {selectedContact
+                        ? <strong>{selectedContact.name}</strong>
+                        : <>Filtres actifs : Type <strong>{opType}</strong> · Paiement <strong>{paymentMode}</strong></>}
                     </p>
                   </div>
                 </div>
 
+                {selectedContact ? (
+                  <div className="space-y-0">
+                    <h3 className="bg-[#1B574E] text-white px-3 py-1.5 text-xs font-black">
+                      Détail du compte
+                    </h3>
+                    <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-[11px] border border-[#9FB0AE] p-3">
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Numéro de compte</span>
+                        <span className="font-mono">{selectedContact.reference || '—'}</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Agence</span>
+                        <span>CAMS GOLD</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Type de compte</span>
+                        <span>COURANT</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Devise</span>
+                        <span>FCFA</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Total Crédit</span>
+                        <span className="font-mono font-bold">{formatMoney(statementCreditTotal)} FCFA</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Solde d’ouverture</span>
+                        <span className="font-mono font-bold">{formatMoney(openingBalance)} FCFA</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Total Débit</span>
+                        <span className="font-mono font-bold">{formatMoney(statementDebitTotal)} FCFA</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Solde de clôture</span>
+                        <span className="font-mono font-bold">{formatMoney(closingBalance)} FCFA</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Date de début</span>
+                        <span>{statementStartDate}</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="font-bold">Date de fin</span>
+                        <span>{statementEndDate}</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
                 <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-xs border border-[#192A24] p-3">
                   <div className="flex gap-2">
                     <span className="font-bold">Numéro de compte</span>
-                    <span className="font-mono">{selectedContact?.reference || 'ACTIVITE-GLOBALE'}</span>
+                    <span className="font-mono">ACTIVITE-GLOBALE</span>
                   </div>
                   <div className="flex gap-2">
                     <span className="font-bold">Agence</span>
@@ -1522,7 +2022,7 @@ export const ReportsScreen: React.FC = () => {
                   </div>
                   <div className="flex gap-2">
                     <span className="font-bold">Type de compte</span>
-                    <span>{selectedContact ? 'Compte client' : 'Rapport opérationnel'}</span>
+                    <span>Rapport opérationnel</span>
                   </div>
                   <div className="flex gap-2">
                     <span className="font-bold">Devise</span>
@@ -1545,8 +2045,10 @@ export const ReportsScreen: React.FC = () => {
                     <span>{new Date().toLocaleString('fr-FR')}</span>
                   </div>
                 </div>
+                )}
 
                 {/* 2. Créances, Dettes & Volumes */}
+                {!selectedContact && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                   <div className="p-3.5 rounded-xl border border-[#E8D8BE] space-y-1.5">
                     <div className="font-black text-[#192A24] uppercase text-[11px]">
@@ -1606,13 +2108,16 @@ export const ReportsScreen: React.FC = () => {
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* 4. Relevé des opérations */}
                 <div className="space-y-2">
                   <h3 className="bg-[#192A24] text-white px-3 py-2 text-xs font-black uppercase tracking-wider">
-                    4. Relevé de compte ({filteredOperations.length})
+                    {selectedContact
+                      ? `Relevé de compte · ${reportLines.length} opération(s)`
+                      : `4. Relevé des opérations (${filteredOperations.length})`}
                   </h3>
-                  {filteredOperations.length === 0 ? (
+                  {reportLines.length === 0 ? (
                     <div className="p-6 text-center text-xs text-gray-500 border border-[#192A24]">
                       Aucune opération enregistrée pour les critères sélectionnés.
                     </div>
@@ -1630,22 +2135,28 @@ export const ReportsScreen: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {reportLinesWithBalance.map(({ operation, credit, debit, runningBalance }) => (
-                          <tr key={operation.id} className="odd:bg-white even:bg-[#F2F7F6]">
-                            <td className="border border-[#9FB0AE] py-1.5 px-2 whitespace-nowrap">{operation.date}</td>
-                            <td className="border border-[#9FB0AE] py-1.5 px-2 font-bold uppercase">{operation.title}</td>
-                            <td className="border border-[#9FB0AE] py-1.5 px-2">{operation.subtitle}</td>
+                        {reportLinesWithBalance.map((line) => (
+                          <tr key={line.id} className="odd:bg-white even:bg-[#F2F7F6]">
+                            <td className="border border-[#9FB0AE] py-1.5 px-2 whitespace-nowrap">
+                              {line.timestamp !== null
+                                ? new Date(line.timestamp).toLocaleString('fr-FR')
+                                : line.date}
+                            </td>
+                            <td className="border border-[#9FB0AE] py-1.5 px-2 font-bold uppercase">
+                              {line.service}
+                            </td>
+                            <td className="border border-[#9FB0AE] py-1.5 px-2">{line.description}</td>
                             <td className="border border-[#9FB0AE] py-1.5 px-2 font-mono break-all">
-                              {operation.reference || operation.id}
+                              {line.reference}
                             </td>
                             <td className="border border-[#9FB0AE] py-1.5 px-2 text-right font-mono font-bold text-emerald-700">
-                              {credit > 0 ? formatMoney(credit) : ''}
+                              {line.credit > 0 ? formatMoney(line.credit) : ''}
                             </td>
                             <td className="border border-[#9FB0AE] py-1.5 px-2 text-right font-mono font-bold text-red-700">
-                              {debit > 0 ? formatMoney(debit) : ''}
+                              {line.debit > 0 ? formatMoney(line.debit) : ''}
                             </td>
-                            <td className={`border border-[#9FB0AE] py-1.5 px-2 text-right font-mono font-bold ${runningBalance < 0 ? 'text-red-700' : 'text-[#192A24]'}`}>
-                              {formatMoney(runningBalance)}
+                            <td className={`border border-[#9FB0AE] py-1.5 px-2 text-right font-mono font-bold ${line.runningBalance < 0 ? 'text-red-700' : 'text-[#192A24]'}`}>
+                              {formatMoney(line.runningBalance)}
                             </td>
                           </tr>
                         ))}

@@ -370,7 +370,10 @@ interface AppContextType {
   addPurchase: (params: PurchaseInput) => void;
   addPurchases: (params: PurchaseInput[]) => PurchaseRecord[];
   updatePurchase: (purchaseId: string, params: PurchaseInput) => void;
-  addPurchasePayment: (purchaseId: string, payment: Omit<PurchasePayment, 'paidAt'>) => void;
+  addPurchasePayment: (
+    purchaseId: string,
+    payment: Omit<PurchasePayment, 'paidAt'> & { affectsCashBalance?: boolean }
+  ) => void;
   cancelPurchase: (purchaseId: string, reason: string) => void;
   stockWeightForKarat: (karat: string, category?: string) => number;
   adjustGoldStock: (params: {
@@ -1118,6 +1121,7 @@ const calculateCashBalanceFromOperations = (
   let balance = 0;
 
   for (const operation of operations) {
+    if (operation.isCashNeutral) continue;
     if (isCompensationOperation(operation)) {
       if (operation.amount > 0) {
         balance += isCashDepositOperation(operation) ? operation.amount : -operation.amount;
@@ -2424,7 +2428,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!oldOp) return;
     const updatedOp: LedgerEntry = { ...oldOp, ...updates };
 
-    if (!oldOp.isCompensation && updates.amount !== undefined && updates.amount !== oldOp.amount) {
+    if (
+      !oldOp.isCompensation &&
+      !oldOp.isCashNeutral &&
+      updates.amount !== undefined &&
+      updates.amount !== oldOp.amount
+    ) {
       const diff = updates.amount - oldOp.amount;
       const targetAcc =
         updatedOp.account || (oldOp.subtitle.includes('Banque') ? 'Ecobank' : 'Caisse (espèces)');
@@ -2444,6 +2453,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     balances: Record<string, number>,
     cashKey: string
   ): boolean => {
+    if (op.isCashNeutral) return false;
     if (isCompensationOperation(op)) {
       if (balances[cashKey] === undefined) return false;
       balances[cashKey] =
@@ -3798,13 +3808,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const creditNote = ` · À crédit (Reste : ${remainingAmount.toLocaleString('fr-FR')} FCFA${dueDate ? ` · Échéance ${dueDate}` : ''}) · Règlement en Caisse`;
+      const operationDate = new Date(nowIso).toLocaleDateString('fr-FR');
+      const descriptionDate = new Intl.DateTimeFormat('fr-FR', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      }).format(new Date(nowIso));
+      const operationDescription = description.startsWith(`${descriptionDate} · `)
+        ? description.slice(descriptionDate.length + 3)
+        : description;
 
       newOperations.push({
         id: `op-${idSuffix}`,
         title: 'Nouvel achat d’or (À crédit)',
-        subtitle: `${description}${creditNote}`,
+        subtitle: `${operationDescription}${creditNote}`,
         amount: paidAmount,
-        date: 'Aujourd’hui',
+        date: operationDate,
         createdAt: nowIso,
         beneficiary: supplier || undefined,
         account: undefined,
@@ -3935,21 +3954,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const addPurchasePayment = (purchaseId: string, paymentData: Omit<PurchasePayment, 'paidAt'>) => {
+  const addPurchasePayment = (
+    purchaseId: string,
+    paymentData: Omit<PurchasePayment, 'paidAt'> & { affectsCashBalance?: boolean }
+  ) => {
+    const { affectsCashBalance = true, ...paymentDetails } = paymentData;
     const purchase = purchases.find((p) => p.id === purchaseId);
     if (!purchase || purchase.cancelledAt) {
       throw new Error('Cet achat ne peut pas recevoir de paiement.');
     }
     const currentPaid = purchase.payments.reduce((sum, p) => sum + p.amount, 0);
     const remaining = purchase.amount - currentPaid;
-    if (paymentData.amount <= 0 || paymentData.amount > remaining) {
+    if (paymentDetails.amount <= 0 || paymentDetails.amount > remaining) {
       throw new Error('Le montant du paiement est invalide.');
     }
-    if (paymentData.account) {
-      const avail = bankBalances[paymentData.account] ?? 0;
+    if (affectsCashBalance && paymentDetails.account) {
+      const avail = bankBalances[paymentDetails.account] ?? 0;
       const updatedBalances = {
         ...bankBalances,
-        [paymentData.account]: avail - paymentData.amount,
+        [paymentDetails.account]: avail - paymentDetails.amount,
       };
       setBankBalances(updatedBalances);
       FirebaseSyncService.saveBankBalances(updatedBalances);
@@ -3957,11 +3980,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const paidAtIso = new Date().toISOString();
     const newPayment: PurchasePayment = {
-      ...paymentData,
+      ...paymentDetails,
       paidAt: paidAtIso,
+      affectsCashBalance,
     };
 
-    const newRemaining = Math.max(0, remaining - paymentData.amount);
+    const newRemaining = Math.max(0, remaining - paymentDetails.amount);
     const updatedPurchase: PurchaseRecord = {
       ...purchase,
       payments: [...purchase.payments, newPayment],
@@ -3976,14 +4000,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const paymentOp: LedgerEntry = {
       id: `op-purchpay-${purchase.id}-${Date.now()}`,
       title: 'Achat d’or · Règlement',
-      subtitle: `${purchase.reference} · ${purchase.supplier || 'Fournisseur'} · ${paymentData.method}${paymentData.account ? ` (${paymentData.account})` : ''}${newRemaining > 0 ? ` · Reste ${newRemaining.toLocaleString('fr-FR')} F` : ' · Soldé'}`,
-      amount: paymentData.amount,
+      subtitle: `${purchase.reference} · ${purchase.supplier || 'Fournisseur'} · ${paymentDetails.method}${paymentDetails.account ? ` (${paymentDetails.account})` : ''}${newRemaining > 0 ? ` · Reste ${newRemaining.toLocaleString('fr-FR')} F` : ' · Soldé'}`,
+      amount: paymentDetails.amount,
       date: 'Aujourd’hui',
       createdAt: paidAtIso,
       beneficiary: purchase.supplier || undefined,
-      account: paymentData.account || undefined,
+      account: paymentDetails.account || undefined,
       reference: purchase.reference,
       isIncome: false,
+      isCashNeutral: !affectsCashBalance,
       isProcessed: true,
     };
     const origOpId = purchase.id.startsWith('purch-') ? `op-${purchase.id.slice('purch-'.length)}` : '';
@@ -6286,7 +6311,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Clones des collections susceptibles d'être mises à jour
     let purchasesChanged = false;
     const nextPurchases = [...purchases];
-    const settledPurchaseOpIds = new Set<string>();
     let salesChanged = false;
     const nextSales = [...saleRecords];
     let curChanged = false;
@@ -6341,10 +6365,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           nextPurchases[idx] = updatedP;
           purchasesChanged = true;
           FirebaseSyncService.savePurchase(updatedP);
-          if (newRem <= 0 && p.id.startsWith('purch-')) {
-            settledPurchaseOpIds.add(`op-${p.id.slice('purch-'.length)}`);
-          }
-
           if (!isComp) {
             createdOps.push({
               id: `op-purchpay-${p.id}-${nowMs}-${createdOps.length}`,
@@ -6770,7 +6790,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    if (isComp && settledAgainstItems <= 0) {
+    if (settledAgainstItems <= 0) {
       throw new Error(
         direction === 'collect_in'
           ? 'Aucune créance ouverte (vente or, devise ou prêt) à compenser avec le dépôt.'
@@ -6827,64 +6847,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
-    // Mouvement réel en Caisse / Banque
-    if (remainingToApply > 0) {
-      const isIncome = direction === 'collect_in';
-      createdOps.push({
-        id: `op-${isIncome ? 'cashdep' : 'cashret'}-${nowMs}-rem`,
-        title: `${isIncome ? 'Dépôt' : 'Retrait'} · ${cleanContact}`,
-        subtitle: `${accountKey} · ${cleanNote || (settledAgainstItems > 0 ? 'Excédent versé au compte cash' : isIncome ? 'Dépôt au compte' : 'Retrait en cash')}`,
-        amount: remainingToApply,
-        date: displayDate,
-        createdAt: createdAtIso,
-        isIncome,
-        isTransfer: false,
-        isCashDeposit: isIncome,
-        isCashWithdrawal: !isIncome,
-        depositor: isIncome ? cleanContact : undefined,
-        beneficiary: !isIncome ? cleanContact : undefined,
-        notes: cleanNote || (isIncome ? 'Dépôt au compte' : 'Retrait en cash'),
-        reference: `${isIncome ? 'DEP' : 'RET'}-${String(nowMs).slice(-6)}`,
-        account: accountKey,
-        isProcessed: true,
-      });
-    }
-
-    const updatedBalances = {
-      ...bankBalances,
-      [accountKey]:
-        (bankBalances[accountKey] ?? 0) + (direction === 'collect_in' ? roundedInput : -roundedInput),
-    };
-    setBankBalances(updatedBalances);
-    FirebaseSyncService.saveBankBalances(updatedBalances);
-
-    if (createdOps.length > 0 || settledPurchaseOpIds.size > 0) {
-      setOperations((prev) => [
-        ...createdOps,
-        ...prev.map((op) => {
-          if (settledPurchaseOpIds.has(op.id) && !op.isProcessed) {
-            const updatedOp = { ...op, isProcessed: true };
-            FirebaseSyncService.saveOperation(updatedOp);
-            return updatedOp;
-          }
-          return op;
-        }),
-      ]);
-      createdOps.forEach((op) => FirebaseSyncService.saveOperation(op));
-    }
-
-    const primaryRef =
-      createdOps.find((o) => o.reference)?.reference ||
-      settledItems[0]?.reference ||
-      `${direction === 'collect_in' ? 'DEP' : 'RET'}-${String(nowMs).slice(-6)}`;
-
+    // Solder une facture, une créance ou une dette est une opération comptable :
+    // elle ne crée aucun dépôt/retrait physique dans la caisse.
     return {
-      settledAmountXaf: roundedInput,
-      summary:
-        settledLabels.length > 0
-          ? `${direction === 'collect_in' ? 'Encaissement' : 'Règlement'} de ${roundedInput.toLocaleString('fr-FR')} FCFA via ${accountKey} (${settledLabels.join(', ')}).`
-          : `${direction === 'collect_in' ? 'Dépôt' : 'Retrait'} de ${roundedInput.toLocaleString('fr-FR')} FCFA enregistré sur ${accountKey} (${cleanContact}).`,
-      reference: primaryRef,
+      settledAmountXaf: settledAgainstItems,
+      summary: `${direction === 'collect_in' ? 'Encaissement comptable' : 'Règlement comptable'} de ${settledAgainstItems.toLocaleString('fr-FR')} FCFA enregistré sans effet sur la caisse (${settledLabels.join(', ')}).`,
+      reference:
+        settledItems[0]?.reference ||
+        `${direction === 'collect_in' ? 'DEP' : 'RET'}-${String(nowMs).slice(-6)}`,
       settledItems,
     };
   };
