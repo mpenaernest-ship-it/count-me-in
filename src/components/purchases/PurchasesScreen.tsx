@@ -626,6 +626,7 @@ export const PurchasesScreen: React.FC<{
         details: buildPurchaseWeightKaratDetails(newlyCreatedPurchases, 'ACHAT'),
         txRef: newlyCreatedPurchases[0]?.reference || `ACH-${Date.now().toString().slice(-6)}`,
         availableBalanceAfterXaf: beforeBalanceXaf + totalPurchaseAmountXaf,
+        operationType: 'GOLD_PURCHASE',
       });
       void sendPurchaseSlips(newlyCreatedPurchases, initialRecipient.phone);
     }
@@ -693,15 +694,6 @@ export const PurchasesScreen: React.FC<{
       : resolvedModalRecipient.phone
   ).trim();
   const senderDisplayPhone = senderWhatsappPhone || SENDER_WHATSAPP_DISPLAY;
-  const selectedPurchaseTotalAmount = activeBordereauPurchases.reduce(
-    (sum, p) => sum + (p.amount || 0),
-    0
-  );
-  const selectedPurchasePaid = activeBordereauPurchases.reduce(
-    (sum, p) => sum + (p.payments || []).reduce((pSum, payment) => pSum + payment.amount, 0),
-    0
-  );
-  const selectedPurchaseBalance = selectedPurchaseTotalAmount - selectedPurchasePaid;
 
   return (
     <div className="space-y-6">
@@ -1268,43 +1260,6 @@ export const PurchasesScreen: React.FC<{
                         <Download size={14} />
                       </button>
 
-                      {!purchase.cancelledAt && (
-                        <label
-                          onClick={(event) => event.stopPropagation()}
-                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-bold whitespace-nowrap ${
-                            isSettled
-                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                              : 'bg-[#008B62] border-[#008B62] text-white cursor-pointer'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isSettled}
-                            disabled={isSettled}
-                            onChange={(event) => {
-                              if (!event.currentTarget.checked) return;
-                              setPurchaseSettlementError(null);
-                              try {
-                                store.addPurchasePayment(purchase.id, {
-                                  amount: remaining,
-                                  method: 'Règlement hors caisse',
-                                  note: `Solde achat ${purchase.reference} sans mouvement de caisse`,
-                                  affectsCashBalance: false,
-                                });
-                                setSuccessMessage(`Achat ${purchase.reference} soldé sans mouvement de caisse.`);
-                                setTimeout(() => setSuccessMessage(null), 5000);
-                              } catch (error: unknown) {
-                                setPurchaseSettlementError(
-                                  error instanceof Error ? error.message : String(error)
-                                );
-                              }
-                            }}
-                            className="h-4 w-4 accent-emerald-700 disabled:cursor-default"
-                          />
-                          <span>{isSettled ? 'Soldé' : 'Solder'}</span>
-                        </label>
-                      )}
-
                       {!purchase.cancelledAt && isAdmin && (
                         <button
                           onClick={(event) => {
@@ -1511,9 +1466,7 @@ export const PurchasesScreen: React.FC<{
                       <th className="py-2.5 px-3">Titre Carat</th>
                       <th className="py-2.5 px-3">Poids Fin 24K</th>
                       <th className="py-2.5 px-3 text-right">Prix Net / g</th>
-                      {activeBordereauPurchases.length > 1 && (
-                        <th className="py-2.5 px-3 text-right">Montant</th>
-                      )}
+                      <th className="py-2.5 px-3 text-right">Montant total</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 font-mono text-xs">
@@ -1549,90 +1502,14 @@ export const PurchasesScreen: React.FC<{
                           <td className="py-2.5 px-3 text-right font-black text-[#008B62]">
                             {formatMoney(item.referencePricePerGram)} FCFA
                           </td>
-                          {activeBordereauPurchases.length > 1 && (
-                            <td className="py-2.5 px-3 text-right font-black text-[#192A24]">
-                              {formatMoney(item.amount)} F
-                            </td>
-                          )}
+                          <td className="py-2.5 px-3 text-right font-black text-[#192A24]">
+                            {formatMoney(item.amount)} FCFA
+                          </td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
-              </div>
-
-              {/* Purchase payment status */}
-              <div className="print-card p-4 rounded-xl border border-gray-200 bg-gray-50 space-y-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-700">
-                  Situation du règlement
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-                  <div>
-                    <div className="text-xs text-gray-500">Montant total de l'achat</div>
-                    <div className="font-bold text-gray-900">
-                      {formatMoney(selectedPurchaseTotalAmount)} FCFA
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-gray-500">Déjà réglé au fournisseur</div>
-                    <div className="font-bold text-gray-900">
-                      {formatMoney(selectedPurchasePaid)} FCFA
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-gray-500">
-                      {selectedPurchaseBalance > 0
-                        ? 'Reste à payer'
-                        : selectedPurchaseBalance < 0
-                        ? 'Trop-perçu'
-                        : 'Solde'}
-                    </div>
-                    <div className="font-bold text-gray-900">
-                      {formatMoney(Math.abs(selectedPurchaseBalance))} FCFA
-                    </div>
-                  </div>
-                </div>
-                <p className="text-sm font-semibold text-gray-800">
-                  {selectedPurchase.cancelledAt
-                    ? `Achat annulé${selectedPurchase.cancellationReason ? ` : ${selectedPurchase.cancellationReason}` : '.'}`
-                    : selectedPurchaseBalance > 0
-                    ? `Nous devons ${formatMoney(selectedPurchaseBalance)} FCFA au fournisseur.${selectedPurchase.dueDate ? ` Échéance : ${selectedPurchase.dueDate}.` : ''}`
-                    : selectedPurchaseBalance < 0
-                    ? `Le fournisseur nous doit ${formatMoney(Math.abs(selectedPurchaseBalance))} FCFA.`
-                    : 'Aucun solde restant : le fournisseur a été entièrement payé.'}
-                </p>
-              </div>
-
-              {/* Payments breakdown */}
-              <div>
-                <h4 className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2">
-                  Modalités & Justificatifs de règlement
-                </h4>
-                {activeBordereauPurchases.flatMap((item) => item.payments).length === 0 ? (
-                  <div className="print-card text-xs text-gray-500 italic p-3 bg-gray-50 rounded-xl border border-gray-100">
-                    Aucun règlement n’a encore été enregistré pour ce bordereau.
-                  </div>
-                ) : (
-                  <div className="print-card divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden text-xs">
-                    {activeBordereauPurchases
-                      .flatMap((item) => item.payments)
-                      .map((p, idx) => (
-                        <div key={idx} className="p-3 flex items-center justify-between bg-white">
-                          <div>
-                            <div className="font-bold text-[#192A24]">{p.method}</div>
-                            <div className="text-[11px] text-gray-500">
-                              {formatDateTime(p.paidAt)} · Compte débité :{' '}
-                              <strong>{p.account || 'Caisse (espèces)'}</strong>
-                              {p.note ? ` · ${p.note}` : ''}
-                            </div>
-                          </div>
-                          <span className="font-black text-emerald-700">
-                            {formatMoney(p.amount)} FCFA
-                          </span>
-                        </div>
-                      ))}
-                  </div>
-                )}
               </div>
 
               {/* Signatures */}

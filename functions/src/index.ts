@@ -69,16 +69,6 @@ const formatDate = (date: string): string => {
       }).format(parsedDate);
 };
 
-const formatDateTime = (date: string): string => {
-  const parsedDate = new Date(date);
-  return Number.isNaN(parsedDate.getTime())
-    ? date
-    : new Intl.DateTimeFormat('fr-FR', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-        timeZone: 'Africa/Brazzaville',
-      }).format(parsedDate);
-};
 
 const truncate = (value: string, maxLength: number): string =>
   value.length > maxLength ? `${value.slice(0, maxLength - 1)}...` : value;
@@ -336,95 +326,6 @@ const createPurchaseSlipPdf = (purchase: PurchaseSlip, operatorName: string): Bu
     curX += col.width;
   }
   y += 13;
-
-  // Section 3: Situation du règlement
-  const paidAmount = (purchase.payments || []).reduce((sum, p) => sum + p.amount, 0);
-  const balance = purchase.amount - paidAmount;
-
-  setFillRgb(248, 249, 250);
-  setStrokeRgb(220, 224, 230);
-  drawRect(margin, y, contentWidth, 26, 'B', 0.3);
-  drawText('SITUATION DU RÈGLEMENT FINANCIER', margin + 4, y + 5, {
-    size: 8,
-    bold: true,
-    color: muted,
-  });
-
-  const third = contentWidth / 3;
-  drawText("MONTANT TOTAL DE L'ACHAT", margin + 4, y + 11, { size: 7.5, color: muted });
-  drawText(formatMoney(purchase.amount), margin + 4, y + 17, {
-    size: 12,
-    bold: true,
-    color: darkGreen,
-  });
-
-  drawText('DÉJÀ RÉGLÉ AU FOURNISSEUR', margin + third + 4, y + 11, { size: 7.5, color: muted });
-  drawText(formatMoney(paidAmount), margin + third + 4, y + 17, {
-    size: 12,
-    bold: true,
-    color: emerald,
-  });
-
-  const balanceLabel =
-    balance > 0 ? 'RESTE À PAYER (DETTE)' : balance < 0 ? 'TROP-PERÇU' : 'SOLDE DU COMPTE';
-  drawText(balanceLabel, margin + third * 2 + 4, y + 11, { size: 7.5, color: muted });
-  drawText(formatMoney(Math.abs(balance)), margin + third * 2 + 4, y + 17, {
-    size: 12,
-    bold: true,
-    color: balance > 0 ? [217, 119, 6] : emerald,
-  });
-
-  const statusLine =
-    balance === 0
-      ? 'Achat entièrement soldé : le fournisseur a perçu la totalité du règlement.'
-      : balance > 0
-      ? `Reste à verser au fournisseur : ${formatMoney(balance)}.`
-      : `Le fournisseur a un trop-perçu de ${formatMoney(Math.abs(balance))}.`;
-  drawText(statusLine, margin + 4, y + 22.5, { size: 7.5, color: [70, 70, 70] });
-  y += 30;
-
-  // Section 4: Modalités & Justificatifs
-  drawText('MODALITÉS & JUSTIFICATIFS DE RÈGLEMENT', margin, y, {
-    size: 8,
-    bold: true,
-    color: muted,
-  });
-  y += 3;
-
-  const payments = purchase.payments || [];
-  if (payments.length === 0) {
-    setFillRgb(252, 252, 252);
-    setStrokeRgb(230, 230, 230);
-    drawRect(margin, y, contentWidth, 8, 'B', 0.25);
-    drawText('Aucun versement enregistré immédiatement pour ce bon d’achat.', margin + 4, y + 5.2, {
-      size: 7.5,
-      color: muted,
-    });
-    y += 12;
-  } else {
-    for (let i = 0; i < Math.min(payments.length, 5); i += 1) {
-      const p = payments[i];
-      setFillRgb(255, 255, 255);
-      setStrokeRgb(230, 235, 240);
-      drawRect(margin, y, contentWidth, 9, 'B', 0.25);
-      drawText(truncate(p.method || 'Règlement espèces', 24), margin + 3, y + 5.8, {
-        size: 8.5,
-        bold: true,
-        color: darkGreen,
-      });
-      const detail = `Date : ${formatDateTime(p.paidAt)} · Compte : ${p.account || 'Caisse principale'}`;
-      drawText(truncate(detail, 55), margin + 45, y + 5.8, { size: 7, color: muted });
-      drawText(formatMoney(p.amount), pageWidthMm - margin - 3, y + 5.8, {
-        size: 9,
-        bold: true,
-        color: emerald,
-        align: 'right',
-      });
-      y += 10.5;
-    }
-  }
-
-  y += 6;
 
   // Signatures
   const sigW = (contentWidth - 10) / 2;

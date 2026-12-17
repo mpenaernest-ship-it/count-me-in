@@ -31,6 +31,12 @@ import {
   TROY_OUNCE_IN_GRAMS,
 } from '../../utils/goldMath';
 import { GOLD_STOCK_CATEGORIES, GoldCategory, CurrencyStockMovement } from '../../types';
+import {
+  computeContactNetPositionXaf,
+  getCaisseAutoWhatsappEnabled,
+  resolveContactRecord,
+  sendCaisseWhatsAppNotification,
+} from '../../utils/caisseNotification';
 
 type StockScreenMode = 'all' | 'gold' | 'currency';
 type CurrencyWalletTarget = 'physical' | 'gold_currency';
@@ -335,6 +341,25 @@ export const StockScreen: React.FC<{
     }
 
     try {
+      const buyContactRecord = resolveContactRecord(store.contacts, buyContact.trim());
+      const beforeBalanceXaf = computeContactNetPositionXaf(
+        {
+          name: buyContactRecord?.name || buyContact.trim(),
+          reference: buyContactRecord?.reference,
+          phone: buyContactRecord?.phone,
+        },
+        {
+          contacts: store.contacts,
+          purchases: store.purchases,
+          saleRecords: store.saleRecords,
+          loans: store.loans,
+          operations: store.operations,
+          currencyStockMovements: store.currencyStockMovements,
+          goldCurrencyMovements: store.goldCurrencyMovements,
+          officialUsdRate: store.purchaseFormulaConfig.officialUsdRate,
+        }
+      );
+
       store.buyCurrency({
         currency: buyCurrencyCode,
         amount: amountNum,
@@ -347,6 +372,19 @@ export const StockScreen: React.FC<{
         paymentMode: 'credit',
         paidXaf: 0,
         dueDate: buyDueDate.trim() || undefined,
+      });
+
+      void sendCaisseWhatsAppNotification({
+        enabled: getCaisseAutoWhatsappEnabled(),
+        direction: 'DEBIT',
+        amountXaf: totalXaf,
+        contactName: buyContactRecord?.name || buyContact.trim(),
+        phone: buyContactRecord?.phone,
+        accountFallback: buyContactRecord?.reference,
+        details: `${formatNumber(amountNum, 2)} ${buyCurrencyCode} @ ${formatMoney(rateNum)} FCFA${isGoldCur ? ' · DEVISE D’OR' : ''}${buyNotes.trim() ? ` · ${buyNotes.trim().toUpperCase()}` : ''}`,
+        txRef: `ACHAT-${Date.now().toString().slice(-8)}`,
+        availableBalanceAfterXaf: beforeBalanceXaf - totalXaf,
+        operationType: 'CURRENCY_BUY',
       });
 
       setShowBuyCurModal(false);
@@ -385,6 +423,25 @@ export const StockScreen: React.FC<{
     }
 
     try {
+      const sellContactRecord = resolveContactRecord(store.contacts, sellContact.trim());
+      const beforeBalanceXaf = computeContactNetPositionXaf(
+        {
+          name: sellContactRecord?.name || sellContact.trim(),
+          reference: sellContactRecord?.reference,
+          phone: sellContactRecord?.phone,
+        },
+        {
+          contacts: store.contacts,
+          purchases: store.purchases,
+          saleRecords: store.saleRecords,
+          loans: store.loans,
+          operations: store.operations,
+          currencyStockMovements: store.currencyStockMovements,
+          goldCurrencyMovements: store.goldCurrencyMovements,
+          officialUsdRate: store.purchaseFormulaConfig.officialUsdRate,
+        }
+      );
+
       store.sellCurrency({
         currency: sellCurrencyCode,
         amount: amountNum,
@@ -396,6 +453,20 @@ export const StockScreen: React.FC<{
         targetWallet: sellTargetWallet,
         paymentMode: 'credit',
         paidXaf: 0,
+      });
+
+      const txRef = `VENTE-${Date.now().toString().slice(-8)}`;
+      void sendCaisseWhatsAppNotification({
+        enabled: getCaisseAutoWhatsappEnabled(),
+        direction: 'CREDIT',
+        amountXaf: totalXaf,
+        contactName: sellContactRecord?.name || sellContact.trim(),
+        phone: sellContactRecord?.phone,
+        accountFallback: sellContactRecord?.reference,
+        details: `${formatNumber(amountNum, 2)} ${sellCurrencyCode} @ ${formatMoney(rateNum)} FCFA${isGoldCur ? ' · DEVISE D’OR' : ''}${sellNotes.trim() ? ` · ${sellNotes.trim().toUpperCase()}` : ''}`,
+        txRef,
+        availableBalanceAfterXaf: beforeBalanceXaf - totalXaf,
+        operationType: 'CURRENCY_SALE',
       });
 
       setShowSellCurModal(false);

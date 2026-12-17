@@ -4,6 +4,7 @@ type CashLedgerOperation = Pick<
   LedgerEntry,
   | 'account'
   | 'beneficiary'
+  | 'direction'
   | 'isCashDeposit'
   | 'isCashWithdrawal'
   | 'isCompensation'
@@ -12,6 +13,7 @@ type CashLedgerOperation = Pick<
   | 'notes'
   | 'subtitle'
   | 'title'
+  | 'voidedAt'
 >;
 
 const normalizeCashLedgerText = (value: string): string =>
@@ -23,16 +25,9 @@ export const isCompensationOperation = (operation: CashLedgerOperation): boolean
   normalizeCashLedgerText(operation.title).includes('imputation');
 
 export const isCashDepositOperation = (operation: CashLedgerOperation): boolean => {
-  const isSherifCompensation =
-    isCompensationOperation(operation) &&
-    [operation.title, operation.subtitle, operation.depositor, operation.beneficiary, operation.notes]
-      .filter((value): value is string => Boolean(value))
-      .some((value) =>
-        normalizeCashLedgerText(value)
-          .split(/[^a-z0-9]+/)
-          .some((word) => word === 'sherif' || word === 'cherif')
-      );
-  if (isSherifCompensation) return true;
+  if (operation.voidedAt) return false;
+  if (operation.direction === 'IN') return true;
+  if (operation.direction === 'OUT') return false;
 
   if (operation.isCashDeposit === true) return true;
   if (operation.isCashWithdrawal === true) return false;

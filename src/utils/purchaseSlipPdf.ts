@@ -33,18 +33,6 @@ const formatDate = (dateString?: string): string => {
       }).format(d);
 };
 
-const formatDateTime = (dateString?: string): string => {
-  if (!dateString) return '';
-  const d = new Date(dateString);
-  return Number.isNaN(d.getTime())
-    ? dateString
-    : new Intl.DateTimeFormat('fr-FR', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-        timeZone: 'Africa/Brazzaville',
-      }).format(d);
-};
-
 const normalizePurchasesList = (
   input: PurchaseRecord | PurchaseRecord[]
 ): PurchaseRecord[] => (Array.isArray(input) ? input.filter(Boolean) : [input]);
@@ -222,12 +210,13 @@ export const createPurchaseSlipPdfDocument = (
           { title: 'MONTANT FCFA', width: contentWidth - 144, alignRight: true },
         ]
       : [
-          { title: 'POIDS BRUT', width: 28 },
-          { title: 'TARE / DÉCHETS', width: 30 },
-          { title: 'POIDS NET', width: 28 },
-          { title: 'TITRE CARAT', width: 26 },
-          { title: 'POIDS FIN 24K', width: 32 },
-          { title: 'PRIX NET / G', width: contentWidth - 144, alignRight: true },
+          { title: 'POIDS BRUT', width: 24 },
+          { title: 'TARE / DÉCHETS', width: 24 },
+          { title: 'POIDS NET', width: 24 },
+          { title: 'TITRE CARAT', width: 24 },
+          { title: 'POIDS FIN 24K', width: 28 },
+          { title: 'PRIX NET / G', width: 28, alignRight: true },
+          { title: 'MONTANT FCFA', width: contentWidth - 152, alignRight: true },
         ];
 
   // Header row
@@ -255,7 +244,6 @@ export const createPurchaseSlipPdfDocument = (
   let totalNet = 0;
   let totalFine = 0;
   let totalAmount = 0;
-  let totalPaid = 0;
 
   purchases.forEach((item) => {
     const gross = item.grossWeightGrams ?? item.netWeightGrams ?? 0;
@@ -271,7 +259,6 @@ export const createPurchaseSlipPdfDocument = (
     totalNet += net;
     totalFine += fineGold;
     totalAmount += item.amount || 0;
-    totalPaid += (item.payments || []).reduce((sum, p) => sum + p.amount, 0);
 
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(225, 230, 235);
@@ -301,6 +288,12 @@ export const createPurchaseSlipPdfDocument = (
             { value: `${formatNumber(fineGold, 3)} g`, bold: true },
             {
               value: `${formatMoney(pricePerGram)} FCFA`,
+              alignRight: true,
+              color: emerald,
+              bold: true,
+            },
+            {
+              value: `${formatMoney(item.amount)} FCFA`,
               alignRight: true,
               color: emerald,
               bold: true,
@@ -369,117 +362,6 @@ export const createPurchaseSlipPdfDocument = (
   }
 
   y += 5;
-
-  // Section 3: Situation du Règlement
-  const balance = totalAmount - totalPaid;
-
-  doc.setFillColor(248, 249, 250);
-  doc.setDrawColor(220, 224, 230);
-  doc.roundedRect(margin, y, contentWidth, 26, 2, 2, 'FD');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-  doc.text('SITUATION DU RÈGLEMENT FINANCIER', margin + 4, y + 5);
-
-  const colWidth = contentWidth / 3;
-
-  // Col 1: Montant Total
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text("MONTANT TOTAL DE L'ACHAT", margin + 4, y + 11);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.setTextColor(darkGreen[0], darkGreen[1], darkGreen[2]);
-  doc.text(`${formatMoney(totalAmount)} FCFA`, margin + 4, y + 17);
-
-  // Col 2: Déjà réglé
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-  doc.text('DÉJÀ RÉGLÉ AU FOURNISSEUR', margin + colWidth + 4, y + 11);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.setTextColor(emerald[0], emerald[1], emerald[2]);
-  doc.text(`${formatMoney(totalPaid)} FCFA`, margin + colWidth + 4, y + 17);
-
-  // Col 3: Solde
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-  const soldeLabel =
-    balance > 0 ? 'RESTE À PAYER (DETTE)' : balance < 0 ? 'TROP-PERÇU' : 'SOLDE DU COMPTE';
-  doc.text(soldeLabel, margin + colWidth * 2 + 4, y + 11);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  if (balance > 0) {
-    doc.setTextColor(217, 119, 6);
-  } else {
-    doc.setTextColor(emerald[0], emerald[1], emerald[2]);
-  }
-  doc.text(`${formatMoney(Math.abs(balance))} FCFA`, margin + colWidth * 2 + 4, y + 17);
-
-  // Status sentence
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(7.5);
-  doc.setTextColor(70, 70, 70);
-  const statusSentence =
-    balance === 0
-      ? 'Achat entièrement soldé : le fournisseur a perçu la totalité du règlement.'
-      : balance > 0
-      ? `Reste à verser au fournisseur : ${formatMoney(balance)} FCFA.`
-      : `Le fournisseur a un trop-perçu de ${formatMoney(Math.abs(balance))} FCFA.`;
-  doc.text(statusSentence, margin + 4, y + 22.5);
-
-  y += 30;
-
-  // Section 4: Modalités de Règlement (Historique des paiements)
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
-  doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-  doc.text('MODALITÉS & JUSTIFICATIFS DE RÈGLEMENT', margin, y);
-
-  y += 3;
-
-  const payments = purchases.flatMap((item) => item.payments || []);
-  if (payments.length === 0) {
-    doc.setFillColor(252, 252, 252);
-    doc.setDrawColor(230, 230, 230);
-    doc.roundedRect(margin, y, contentWidth, 8, 1, 1, 'FD');
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7.5);
-    doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-    doc.text('Aucun versement enregistré immédiatement pour ce bordereau.', margin + 4, y + 5.2);
-    y += 12;
-  } else {
-    for (let i = 0; i < Math.min(payments.length, 4); i++) {
-      const p = payments[i];
-      doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(230, 235, 240);
-      doc.roundedRect(margin, y, contentWidth, 9, 1, 1, 'FD');
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(8.5);
-      doc.setTextColor(darkGreen[0], darkGreen[1], darkGreen[2]);
-      doc.text(p.method || 'Règlement espèces', margin + 3, y + 5.8);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7);
-      doc.setTextColor(textMuted[0], textMuted[1], textMuted[2]);
-      const datePay = formatDateTime(p.paidAt);
-      const acc = p.account || 'Caisse principale';
-      doc.text(`Date : ${datePay}  ·  Compte : ${acc}${p.note ? ` (${p.note})` : ''}`, margin + 45, y + 5.8);
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
-      doc.setTextColor(emerald[0], emerald[1], emerald[2]);
-      doc.text(`${formatMoney(p.amount)} FCFA`, pageWidth - margin - 3, y + 5.8, { align: 'right' });
-
-      y += 10.5;
-    }
-  }
-
-  y += 6;
 
   // Signatures Section (2 boxes)
   const sigBoxWidth = (contentWidth - 10) / 2;

@@ -1113,6 +1113,11 @@ const EMPTY_BANK_BALANCES = { 'Caisse (espèces)': 0 };
 const EMPTY_CURRENCY_BALANCES = { USD: 0, EUR: 0, XAF: 0, XOF: 0, AED: 0, CNY: 0 };
 const EMPTY_GOLD_CURRENCY_BALANCES: Record<string, number> = { USD: 0 };
 
+const createLedgerOperationId = (prefix: string): string =>
+  typeof globalThis.crypto?.randomUUID === 'function'
+    ? `${prefix}-${globalThis.crypto.randomUUID()}`
+    : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+
 const calculateCashBalanceFromOperations = (
   operations: LedgerEntry[],
   accountNames: string[],
@@ -1121,7 +1126,14 @@ const calculateCashBalanceFromOperations = (
   let balance = 0;
 
   for (const operation of operations) {
+    if (operation.voidedAt) continue;
     if (operation.isCashNeutral) continue;
+    if (operation.isOpeningBalance) {
+      if ((operation.account || cashAccountName) === cashAccountName) {
+        balance += isCashDepositOperation(operation) ? operation.amount : -operation.amount;
+      }
+      continue;
+    }
     if (isCompensationOperation(operation)) {
       if (operation.amount > 0) {
         balance += isCashDepositOperation(operation) ? operation.amount : -operation.amount;
@@ -1598,7 +1610,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const hasSyncedOperationsRef = useRef(false);
   const hasSyncedAccountsRef = useRef(false);
-  const repairedCurrencyCashPaymentIdsRef = useRef(new Set<string>());
   const operationsSnapshotRef = useRef(operations);
   operationsSnapshotRef.current = operations;
   const hasSyncedCashDeletionHistoryRef = useRef(false);
@@ -1969,130 +1980,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cashAccountName =
       Object.keys(bankBalances).find((account) => account.toLowerCase().includes('caisse')) ||
       'Caisse (espèces)';
-    const cashAccountKey = cashAccountName.trim().toLowerCase();
-    const missingEntries: LedgerEntry[] = [];
-    const currencySales = [
-      ...currencyStockMovements.map((movement) => ({ movement, wallet: 'physical' as const })),
-      ...goldCurrencyMovements.map((movement) => ({ movement, wallet: 'gold_currency' as const })),
-    ];
-
-    for (const { movement, wallet } of currencySales) {
-      if (!movement.type.toLowerCase().startsWith('vente')) continue;
-
-      const payments =
-        movement.payments && movement.payments.length > 0
-          ? movement.payments
-          : movement.paidXaf && movement.account
-            ? [
-                {
-                  id: `legacy-${movement.id}`,
-                  amountXaf: movement.paidXaf,
-                  paidAt: movement.date,
-                  account: movement.account,
-                },
-              ]
-            : [];
-
-      for (const payment of payments) {
-        const amountXaf = Math.round(payment.amountXaf);
-        const account = (payment.account || movement.account || '').trim();
-        if (
-          !Number.isFinite(amountXaf) ||
-          amountXaf <= 0 ||
-          account.toLowerCase() !== cashAccountKey
-        ) {
-          continue;
-        }
-
-        const paymentId = `${movement.id}:${payment.id}`;
-        const operationId = `op-${wallet === 'gold_currency' ? 'gcurpay' : 'curpay'}-reconcile-${encodeURIComponent(paymentId)}`;
-        if (repairedCurrencyCashPaymentIdsRef.current.has(operationId)) continue;
-
-        const alreadyInCashLedger = operations.some((operation) => {
-          const isCurrencySaleOperation =
-            operation.id.startsWith('op-cursell-') ||
-            operation.id.startsWith('op-curpay-') ||
-            operation.id.startsWith('op-gcursell-') ||
-            operation.id.startsWith('op-gcurpay-');
-          if (
-            !isCurrencySaleOperation ||
-            operation.isIncome !== true ||
-            operation.amount !== amountXaf ||
-            operation.account?.trim().toLowerCase() !== cashAccountKey
-          ) {
-            return false;
-          }
-          if (operation.reference === movement.id) return true;
-          return (
-            operation.createdAt === payment.paidAt &&
-            operation.depositor?.trim().toLowerCase() ===
-              (movement.contact || '').trim().toLowerCase() &&
-            operation.title.toLowerCase().includes('vente devise')
-          );
-        });
-        if (alreadyInCashLedger) continue;
-
-        const paymentDate = new Date(payment.paidAt || movement.date);
-        const displayDate = Number.isNaN(paymentDate.getTime())
-          ? 'Aujourd’hui'
-          : paymentDate.toLocaleDateString('fr-FR');
-        const contactName = movement.contact || 'Client';
-        const repairEntry: LedgerEntry = {
-          id: operationId,
-          reference: movement.id,
-          title: `Vente devise · Encaissement crédit (${movement.currency})`,
-          subtitle: `${amountXaf.toLocaleString('fr-FR')} FCFA encaissés en ${cashAccountName} · ${contactName} · Règlement rétabli dans la trésorerie`,
-          amount: amountXaf,
-          date: displayDate,
-          createdAt: payment.paidAt || movement.date,
-          depositor: contactName,
-          account: cashAccountName,
-          isIncome: true,
-          isDeposit: true,
-          isCashDeposit: true,
-          isProcessed: true,
-        };
-        repairedCurrencyCashPaymentIdsRef.current.add(operationId);
-        missingEntries.push(repairEntry);
-      }
-    }
-
-    if (missingEntries.length === 0) return;
-    setOperations((previous) => {
-      const existingIds = new Set(previous.map((operation) => operation.id));
-      const additions = missingEntries.filter((entry) => !existingIds.has(entry.id));
-      return additions.length > 0 ? [...additions, ...previous] : previous;
-    });
-    missingEntries.forEach((entry) => FirebaseSyncService.saveOperation(entry));
-  }, [
-    isSignedIn,
-    bankBalances,
-    operations,
-    currencyStockMovements,
-    goldCurrencyMovements,
-  ]);
-
-  useEffect(() => {
-    if (
-      isSignedIn &&
-      (!hasSyncedOperationsRef.current || !hasSyncedAccountsRef.current)
-    ) {
-      return;
-    }
-
-    const cashAccountName =
-      Object.keys(bankBalances).find((account) => account.toLowerCase().includes('caisse')) ||
-      'Caisse (espèces)';
     const cashBalance = calculateCashBalanceFromOperations(
       operations,
       Object.keys(bankBalances),
       cashAccountName
     );
-    if (!Number.isFinite(cashBalance) || bankBalances[cashAccountName] === cashBalance) return;
-
-    const updatedBalances = { ...bankBalances, [cashAccountName]: cashBalance };
-    setBankBalances(updatedBalances);
-    if (isSignedIn) void FirebaseSyncService.saveBankBalances(updatedBalances);
+    if (!Number.isFinite(cashBalance)) return;
   }, [bankBalances, isSignedIn, operations]);
 
   useEffect(() => {
@@ -2318,13 +2211,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const cashKey = Object.keys(bankBalances).find((k) => k.toLowerCase().includes('caisse')) || 'Caisse (espèces)';
     const targetAccount = account && bankBalances[account] !== undefined ? account : cashKey;
-    const updatedBalances = {
-      ...bankBalances,
-      [targetAccount]: (bankBalances[targetAccount] ?? 0) + amount,
-    };
-    setBankBalances(updatedBalances);
-    FirebaseSyncService.saveBankBalances(updatedBalances);
-
     const parsedDate =
       date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T12:00:00`) : null;
     const displayDate =
@@ -2339,13 +2225,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cleanContact = depositorName.trim() || 'Gérant';
     const cleanReason = reason.trim() || 'Dépôt au compte';
     const refStr = reference?.trim() || `DEP-${Date.now().toString().slice(-6)}`;
+    const operationId =
+      typeof globalThis.crypto?.randomUUID === 'function'
+        ? `op-cashdep-${globalThis.crypto.randomUUID()}`
+        : `op-cashdep-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const newEntry: LedgerEntry = {
-      id: `op-cashdep-${Date.now()}`,
+      id: operationId,
       title: `Dépôt · ${cleanContact}`,
       subtitle: `${targetAccount} · ${cleanReason}`,
       amount,
       date: displayDate,
       createdAt: createdAtIso,
+      direction: 'IN',
       isIncome: true,
       isTransfer: false,
       isCashDeposit: true,
@@ -2380,14 +2271,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const cashKey = Object.keys(bankBalances).find((k) => k.toLowerCase().includes('caisse')) || 'Caisse (espèces)';
     const targetAccount = account && bankBalances[account] !== undefined ? account : cashKey;
-    const curBal = bankBalances[targetAccount] ?? 0;
-    const updatedBalances = {
-      ...bankBalances,
-      [targetAccount]: curBal - amount,
-    };
-    setBankBalances(updatedBalances);
-    FirebaseSyncService.saveBankBalances(updatedBalances);
-
     const parsedDate =
       date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T12:00:00`) : null;
     const displayDate =
@@ -2402,13 +2285,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const cleanContact = beneficiaryName.trim() || 'Bénéficiaire';
     const cleanReason = reason.trim() || 'Retrait en cash';
     const refStr = reference?.trim() || `RET-${Date.now().toString().slice(-6)}`;
+    const operationId =
+      typeof globalThis.crypto?.randomUUID === 'function'
+        ? `op-cashret-${globalThis.crypto.randomUUID()}`
+        : `op-cashret-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const newEntry: LedgerEntry = {
-      id: `op-cashret-${Date.now()}`,
+      id: operationId,
       title: `Retrait · ${cleanContact}`,
       subtitle: `${targetAccount} · ${cleanReason}`,
       amount,
       date: displayDate,
       createdAt: createdAtIso,
+      direction: 'OUT',
       isIncome: false,
       isTransfer: false,
       isCashWithdrawal: true,
@@ -2427,22 +2315,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const oldOp = operations.find((o) => o.id === operationId);
     if (!oldOp) return;
     const updatedOp: LedgerEntry = { ...oldOp, ...updates };
-
-    if (
-      !oldOp.isCompensation &&
-      !oldOp.isCashNeutral &&
-      updates.amount !== undefined &&
-      updates.amount !== oldOp.amount
-    ) {
-      const diff = updates.amount - oldOp.amount;
-      const targetAcc =
-        updatedOp.account || (oldOp.subtitle.includes('Banque') ? 'Ecobank' : 'Caisse (espèces)');
-      const curBal = bankBalances[targetAcc] ?? 0;
-      const newBal = updatedOp.isIncome ? curBal + diff : curBal - diff;
-      const updatedBals = { ...bankBalances, [targetAcc]: newBal };
-      setBankBalances(updatedBals);
-      FirebaseSyncService.saveBankBalances(updatedBals);
-    }
 
     setOperations((prev) => prev.map((o) => (o.id === operationId ? updatedOp : o)));
     FirebaseSyncService.saveOperation(updatedOp);
@@ -2552,14 +2424,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ]
       : [];
 
-    const cashKey =
-      Object.keys(bankBalances).find((k) => k.toLowerCase().includes('caisse')) || 'Caisse (espèces)';
-    const nextBalances = { ...bankBalances };
-    if (reverseOperationBalanceImpact(op, nextBalances, cashKey)) {
-      setBankBalances(nextBalances);
-      FirebaseSyncService.saveBankBalances(nextBalances);
-    }
-
     if (op.title === 'Nouvel échange') {
       let exchangeMovements = op.reference
         ? currencyStockMovements.filter((movement) => movement.referenceId === op.reference)
@@ -2615,8 +2479,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    setOperations((prev) => prev.filter((o) => o.id !== operationId));
-    FirebaseSyncService.deleteOperation(operationId);
+    const voidedOperation: LedgerEntry = {
+      ...op,
+      voidedAt: new Date().toISOString(),
+      voidedBy: userName || authEmail || 'Utilisateur inconnu',
+      voidReason: 'Opération annulée depuis la caisse',
+    };
+    setOperations((prev) => prev.map((o) => (o.id === operationId ? voidedOperation : o)));
+    FirebaseSyncService.saveOperation(voidedOperation);
     appendCashDeletionRecords(deletionRecords);
   };
 
@@ -3186,14 +3056,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             })
           );
         }
-        FirebaseSyncService.deleteOperation(op.id);
+        void FirebaseSyncService.saveOperation({
+          ...op,
+          voidedAt: new Date().toISOString(),
+          voidedBy: userName || authEmail || 'Utilisateur inconnu',
+          voidReason: 'Annulation liée à la suppression du compte source',
+        });
         continue;
       }
 
       if (matchesOp(op)) {
-        if (reverseOperationBalanceImpact(op, nextBalances, cashKey)) {
-          balancesChanged = true;
-        }
         removedOpIds.add(op.id);
         if (auditInCash) {
           deletionRecords.push(
@@ -3211,12 +3083,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             })
           );
         }
-        FirebaseSyncService.deleteOperation(op.id);
+        void FirebaseSyncService.saveOperation({
+          ...op,
+          voidedAt: new Date().toISOString(),
+          voidedBy: userName || authEmail || 'Utilisateur inconnu',
+          voidReason: 'Annulation liée à la suppression du compte source',
+        });
       }
     }
 
     if (removedOpIds.size > 0) {
-      setOperations((prev) => prev.filter((op) => !removedOpIds.has(op.id)));
+      const voidedAt = new Date().toISOString();
+      const voidedBy = userName || authEmail || 'Utilisateur inconnu';
+      setOperations((prev) =>
+        prev.map((op) =>
+          removedOpIds.has(op.id)
+            ? { ...op, voidedAt, voidedBy, voidReason: 'Annulation liée à la suppression du compte source' }
+            : op
+        )
+      );
     }
 
     const matchedLoans = loans.filter(
@@ -3243,10 +3128,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLoans((prev) => prev.filter((loan) => !matchedLoanIds.has(loan.id)));
     matchedLoans.forEach((loan) => void FirebaseSyncService.deleteLoan(loan.id));
 
-    if (balancesChanged) {
-      setBankBalances(nextBalances);
-      FirebaseSyncService.saveBankBalances(nextBalances);
-    }
     appendCashDeletionRecords(deletionRecords);
   };
 
@@ -3290,6 +3171,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setBankBalances(updatedBalances);
     FirebaseSyncService.saveBankBalances(updatedBalances);
+    const openingEntry: LedgerEntry = {
+      id: createLedgerOperationId('op-opening-balance'),
+      title: `Solde d’ouverture · ${trimmedName}`,
+      subtitle: trimmedName,
+      amount: openingBalance,
+      date: 'Aujourd’hui',
+      createdAt: new Date().toISOString(),
+      account: trimmedName,
+      direction: 'IN',
+      isOpeningBalance: true,
+      isCashDeposit: openingBalance >= 0,
+      isProcessed: true,
+    };
+    setOperations((previous) => [
+      openingEntry,
+      ...previous.filter((operation) => !(operation.isOpeningBalance && operation.account === trimmedName)),
+    ]);
+    FirebaseSyncService.saveOperation(openingEntry);
   };
 
   const deleteBank = (bankName: string) => {
@@ -3311,18 +3210,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addMovement = (bank: string, amount: number, deposit: boolean, label: string) => {
-    const current = bankBalances[bank] ?? 0;
-    const nextBalance = deposit ? current + amount : current - amount;
-    setBankBalances({
-      ...bankBalances,
-      [bank]: nextBalance,
-    });
     const newEntry: LedgerEntry = {
-      id: `op-${Date.now()}`,
+      id: createLedgerOperationId('op-account-movement'),
       title: label,
       subtitle: bank,
       amount,
       date: 'Aujourd’hui',
+      account: bank,
+      direction: deposit ? 'IN' : 'OUT',
       isIncome: deposit,
       isDeposit: deposit,
       isProcessed: true,
@@ -3351,16 +3246,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error("Le montant de l'approvisionnement doit être positif.");
     }
 
-    const updatedBalances = {
-      ...bankBalances,
-      [fromAccount]: bankBalances[fromAccount] - amount,
-      [toAccount]: bankBalances[toAccount] + amount,
-    };
-    setBankBalances(updatedBalances);
-    FirebaseSyncService.saveBankBalances(updatedBalances);
-
     const newEntry: LedgerEntry = {
-      id: `op-${Date.now()}`,
+      id: createLedgerOperationId('op-transfer-funds'),
       title: `Appro · ${label.trim()}`,
       subtitle: `${fromAccount} → ${toAccount}`,
       amount,
@@ -3410,13 +3297,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const safeFee = feeAmount && Number.isFinite(feeAmount) && feeAmount > 0 ? feeAmount : 0;
     const totalDebit = amount + safeFee;
-
-    const updatedBalances = {
-      ...bankBalances,
-      [fromAccount]: bankBalances[fromAccount] - totalDebit,
-    };
-    setBankBalances(updatedBalances);
-    FirebaseSyncService.saveBankBalances(updatedBalances);
 
     const nowMs = Date.now();
     const nowIso = new Date().toISOString();
@@ -3509,12 +3389,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : '';
 
     const newEntry: LedgerEntry = {
-      id: `op-cltr-${nowMs}`,
+      id: createLedgerOperationId('op-client-transfer'),
       title: `Virement client · ${cleanClient}`,
       subtitle: `${fromAccount} → ${targetDetails}${safeFee > 0 ? ` (frais : ${safeFee.toLocaleString('fr-FR')} F)` : ''} · ${cleanReason}${purchaseTag}`,
       amount: totalDebit,
       date: 'Aujourd’hui',
       createdAt: nowIso,
+      direction: 'OUT',
       isIncome: false,
       isTransfer: false,
       isClientTransfer: true,
@@ -3606,21 +3487,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Le montant du versement doit être supérieur à zéro.');
     }
 
-    const updatedBalances = {
-      ...bankBalances,
-      [cashAccountKey]: cashBal - amount,
-      [targetBank]: (bankBalances[targetBank] ?? 0) + amount,
-    };
-    setBankBalances(updatedBalances);
-    FirebaseSyncService.saveBankBalances(updatedBalances);
-
     const cleanSlip = slipNumber?.trim() ? `Bordereau N° ${slipNumber.trim()}` : '';
     const cleanDepositor = depositedBy?.trim() ? `Déposant : ${depositedBy.trim()}` : '';
     const cleanNote = note?.trim() || "Versement d'espèces en banque";
     const subtitleDetails = [cleanSlip, cleanDepositor, cleanNote].filter(Boolean).join(' · ');
 
     const newEntry: LedgerEntry = {
-      id: `op-dep-${Date.now()}`,
+      id: createLedgerOperationId('op-deposit-bank'),
       title: `Versement bancaire · ${cashAccountKey} → ${targetBank}`,
       subtitle: subtitleDetails,
       amount,
@@ -3628,6 +3501,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isIncome: false,
       isTransfer: true,
       isDeposit: true,
+      direction: 'OUT',
       isProcessed: true,
       depositDetails: {
         fromAccount: cashAccountKey,
@@ -3677,16 +3551,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Veuillez sélectionner une date valide pour la dépense.');
     }
 
-    const updatedBalances = {
-      ...bankBalances,
-      [account]: bankBalances[account] - amount,
-    };
-    setBankBalances(updatedBalances);
-    FirebaseSyncService.saveBankBalances(updatedBalances);
-
     const cleanContact = contactName?.trim();
     const newEntry: LedgerEntry = {
-      id: `op-${Date.now()}`,
+      id: createLedgerOperationId('op-opex'),
       title: `Dépense OPEX · ${description.trim()}`,
       subtitle: cleanContact ? `${account} · ${cleanContact}` : account,
       amount,
@@ -3695,6 +3562,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       account,
       beneficiary: cleanContact || undefined,
       notes: description.trim(),
+      direction: 'OUT',
       isIncome: false,
       isProcessed: true,
     };
@@ -3968,16 +3836,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (paymentDetails.amount <= 0 || paymentDetails.amount > remaining) {
       throw new Error('Le montant du paiement est invalide.');
     }
-    if (affectsCashBalance && paymentDetails.account) {
-      const avail = bankBalances[paymentDetails.account] ?? 0;
-      const updatedBalances = {
-        ...bankBalances,
-        [paymentDetails.account]: avail - paymentDetails.amount,
-      };
-      setBankBalances(updatedBalances);
-      FirebaseSyncService.saveBankBalances(updatedBalances);
-    }
-
     const paidAtIso = new Date().toISOString();
     const newPayment: PurchasePayment = {
       ...paymentDetails,
@@ -3998,7 +3856,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     FirebaseSyncService.savePurchase(updatedPurchase);
 
     const paymentOp: LedgerEntry = {
-      id: `op-purchpay-${purchase.id}-${Date.now()}`,
+      id: createLedgerOperationId(`op-purchpay-${purchase.id}`),
       title: 'Achat d’or · Règlement',
       subtitle: `${purchase.reference} · ${purchase.supplier || 'Fournisseur'} · ${paymentDetails.method}${paymentDetails.account ? ` (${paymentDetails.account})` : ''}${newRemaining > 0 ? ` · Reste ${newRemaining.toLocaleString('fr-FR')} F` : ' · Soldé'}`,
       amount: paymentDetails.amount,
@@ -4007,6 +3865,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       beneficiary: purchase.supplier || undefined,
       account: paymentDetails.account || undefined,
       reference: purchase.reference,
+      direction: affectsCashBalance ? 'OUT' : undefined,
       isIncome: false,
       isCashNeutral: !affectsCashBalance,
       isProcessed: true,
@@ -4053,25 +3912,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     // Refund payments
-    const updatedBalances = { ...bankBalances };
     const refundOps: LedgerEntry[] = [];
     for (const payment of purchase.payments) {
       if (payment.account) {
-        updatedBalances[payment.account] = (updatedBalances[payment.account] || 0) + payment.amount;
         refundOps.push({
-          id: `op-ref-${Date.now()}-${Math.random()}`,
+          id: createLedgerOperationId('op-ref-purchase-cancel'),
           title: 'Remboursement d’achat annulé',
           subtitle: `${purchase.reference} · ${payment.account}`,
           amount: payment.amount,
           date: 'Aujourd’hui',
           isIncome: true,
+          direction: 'IN',
           isProcessed: true,
         });
       }
     }
 
-    setBankBalances(updatedBalances);
-    FirebaseSyncService.saveBankBalances(updatedBalances);
     setOperations([...refundOps, ...operations]);
 
     const updatedPurchase: PurchaseRecord = {
@@ -4341,13 +4197,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const saleIncome = revenue !== undefined && revenue > 0 ? revenue : (profit > 0 ? profit : 0);
     const accountName = targetAccount || 'Caisse (espèces)';
 
-    const updatedBalances = { ...bankBalances };
-    if (saleIncome > 0) {
-      updatedBalances[accountName] = (updatedBalances[accountName] ?? 0) + saleIncome;
-      setBankBalances(updatedBalances);
-      FirebaseSyncService.saveBankBalances(updatedBalances);
-    }
-
     FirebaseSyncService.saveSaleRecord({
       id: saleId,
       description,
@@ -4593,18 +4442,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const linkedOperations = operations.filter((operation) => operation.reference === sale.reference);
     if (linkedOperations.length > 0) {
-      const cashKey =
-        Object.keys(bankBalances).find((key) => key.toLowerCase().includes('caisse')) ||
-        'Caisse (espèces)';
-      const nextBalances = { ...bankBalances };
-      linkedOperations.forEach((operation) => {
-        reverseOperationBalanceImpact(operation, nextBalances, cashKey);
-        void FirebaseSyncService.deleteOperation(operation.id);
-      });
-      setBankBalances(nextBalances);
-      void FirebaseSyncService.saveBankBalances(nextBalances);
+      const voidedAt = new Date().toISOString();
+      const voidedBy = userName || authEmail || 'Utilisateur inconnu';
       const linkedOperationIds = new Set(linkedOperations.map((operation) => operation.id));
-      setOperations((previous) => previous.filter((operation) => !linkedOperationIds.has(operation.id)));
+      setOperations((previous) =>
+        previous.map((operation) =>
+          linkedOperationIds.has(operation.id)
+            ? {
+                ...operation,
+                voidedAt,
+                voidedBy,
+                voidReason: 'Annulation liée à la vente',
+              }
+            : operation
+        )
+      );
+      linkedOperations.forEach((operation) =>
+        FirebaseSyncService.saveOperation({
+          ...operation,
+          voidedAt,
+          voidedBy,
+          voidReason: 'Annulation liée à la vente',
+        })
+      );
     }
 
     const linkedStockMovements = stockMovements.filter(
@@ -5335,16 +5195,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    // 2. Décaissement FCFA depuis Caisse ou Banque (uniquement le montant payé)
-    if (effectivePaidXaf > 0) {
-      const updatedBankBalances = {
-        ...bankBalances,
-        [payAccountKey]: accountBalance - effectivePaidXaf,
-      };
-      setBankBalances(updatedBankBalances);
-      FirebaseSyncService.saveBankBalances(updatedBankBalances);
-    }
-
     // 3. Mouvement de stock de devises
     const now = new Date().toISOString();
     const clientLabel = contactName?.trim() || 'Client de passage';
@@ -5418,7 +5268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // 4. Écriture comptable dans le journal (Sortie de caisse réelle pour achat de devise)
     const newOp: LedgerEntry = {
-      id: `${isGoldCurrency ? 'op-gcurbuy' : 'op-curbuy'}-${Date.now()}`,
+      id: createLedgerOperationId(isGoldCurrency ? 'op-gcurbuy' : 'op-curbuy'),
       reference: isGoldCurrency ? newCurMovement.id : undefined,
       title: `${isGoldCurrency ? 'Achat devise d’or' : 'Achat devise'} · +${amount.toLocaleString('fr-FR')} ${currency}`,
       subtitle:
@@ -5431,6 +5281,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       beneficiary: clientLabel,
       account: effectivePaidXaf > 0 ? payAccountKey : undefined,
       isIncome: false,
+      direction: effectivePaidXaf > 0 ? 'OUT' : undefined,
       isProcessed: remainingXaf <= 0,
     };
     setOperations([newOp, ...operations]);
@@ -5501,16 +5352,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...currencyBalances,
         [currency]: currentCurBal - amount,
       });
-    }
-
-    // 2. Encaissement FCFA en Caisse ou Banque (uniquement le montant encaissé)
-    if (effectivePaidXaf > 0) {
-      const updatedBankBalances = {
-        ...bankBalances,
-        [recAccountKey]: accountBalance + effectivePaidXaf,
-      };
-      setBankBalances(updatedBankBalances);
-      FirebaseSyncService.saveBankBalances(updatedBankBalances);
     }
 
     // 3. Mouvement de stock de devises
@@ -5586,7 +5427,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // 4. Écriture comptable dans le journal (Entrée de caisse réelle pour vente de devise)
     const newOp: LedgerEntry = {
-      id: `${isGoldCurrency ? 'op-gcursell' : 'op-cursell'}-${Date.now()}`,
+      id: createLedgerOperationId(isGoldCurrency ? 'op-gcursell' : 'op-cursell'),
       reference: isGoldCurrency ? newCurMovement.id : undefined,
       title: `${isGoldCurrency ? 'Vente devise d’or' : 'Vente devise'} · -${amount.toLocaleString('fr-FR')} ${currency}`,
       subtitle:
@@ -5599,6 +5440,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       depositor: clientLabel,
       account: effectivePaidXaf > 0 ? recAccountKey : undefined,
       isIncome: true,
+      direction: effectivePaidXaf > 0 ? 'IN' : undefined,
       isDeposit: effectivePaidXaf > 0 && recAccountKey.toLowerCase().includes('caisse'),
       isProcessed: remainingXaf <= 0,
     };
@@ -5644,14 +5486,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Ce mouvement ne correspond pas à un achat ou une vente à crédit.');
     }
 
-    const currentBalance = bankBalances[accountKey] ?? 0;
-    const updatedBankBalances = {
-      ...bankBalances,
-      [accountKey]: isSale ? currentBalance + roundedAmount : currentBalance - roundedAmount,
-    };
-    setBankBalances(updatedBankBalances);
-    FirebaseSyncService.saveBankBalances(updatedBankBalances);
-
     const paidAtIso = paidAt || new Date().toISOString();
     const newPayment: CreditPaymentRecord = {
       id: `cpay-${Date.now()}`,
@@ -5690,7 +5524,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const contactName = mov.contact || 'Contact';
     const paymentOp: LedgerEntry = {
-      id: `op-${targetWallet === 'gold_currency' ? 'gcurpay' : 'curpay'}-${Date.now()}`,
+      id: createLedgerOperationId(`op-${targetWallet === 'gold_currency' ? 'gcurpay' : 'curpay'}`),
       reference: targetWallet === 'gold_currency' ? movementId : undefined,
       title: isSale
         ? `Vente devise · Encaissement crédit (${mov.currency})`
@@ -5702,6 +5536,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       depositor: isSale ? contactName : undefined,
       beneficiary: isPurchase ? contactName : undefined,
       account: accountKey,
+      direction: isSale ? 'IN' : 'OUT',
       isIncome: isSale,
       isDeposit: isSale && accountKey.toLowerCase().includes('caisse'),
       isProcessed: true,
@@ -5912,15 +5747,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : {}),
     });
 
-    if (isPurchase || isSale) {
-      setBankBalances(nextBankBalances);
-      FirebaseSyncService.saveBankBalances(nextBankBalances);
-    }
     if (linkedOperationIds.size > 0) {
+      const voidedAt = new Date().toISOString();
+      const voidedBy = userName || authEmail || 'Utilisateur inconnu';
       setOperations((previous) =>
-        previous.filter((operation) => !linkedOperationIds.has(operation.id))
+        previous.map((operation) =>
+          linkedOperationIds.has(operation.id)
+            ? {
+                ...operation,
+                voidedAt,
+                voidedBy,
+                voidReason: 'Annulation liée à l’achat ou à la vente',
+              }
+            : operation
+        )
       );
-      linkedOperationIds.forEach((id) => FirebaseSyncService.deleteOperation(id));
+      operations
+        .filter((operation) => linkedOperationIds.has(operation.id))
+        .forEach((operation) =>
+          FirebaseSyncService.saveOperation({
+            ...operation,
+            voidedAt,
+            voidedBy,
+            voidReason: 'Annulation liée à l’achat ou à la vente',
+          })
+        );
     }
     if (updatedSale) {
       setSaleRecords((previous) =>
@@ -6272,16 +6123,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error('Choisissez une dette ou créance (or, devise, prêt) à compenser avec le solde cash.');
       }
       const isIncome = direction === 'collect_in';
-      const nextBalances = {
-        ...bankBalances,
-        [accountKey]: (bankBalances[accountKey] ?? 0) + (isIncome ? roundedInput : -roundedInput),
-      };
-      setBankBalances(nextBalances);
-      FirebaseSyncService.saveBankBalances(nextBalances);
-
       const entryRef = `${isIncome ? 'DEP' : 'RET'}-${String(nowMs).slice(-6)}`;
       const entry: LedgerEntry = {
-        id: `op-${isIncome ? 'cashdep' : 'cashret'}-${nowMs}`,
+        id: createLedgerOperationId(`op-${isIncome ? 'cashdep' : 'cashret'}`),
         title: `${isIncome ? 'Dépôt' : 'Retrait'} · ${cleanContact}`,
         subtitle: `${accountKey} · ${cleanNote || (isIncome ? 'Régularisation solde cash (encaissement)' : 'Règlement solde dépôt cash')}`,
         amount: roundedInput,
@@ -6296,6 +6140,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         notes: cleanNote || 'Règlement solde cash',
         reference: entryRef,
         account: accountKey,
+        direction: isIncome ? 'IN' : 'OUT',
         isProcessed: true,
       };
       setOperations((prev) => [entry, ...prev]);
@@ -7250,14 +7095,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let opId: string | undefined = target.ledgerOperationId;
 
     if (target.netSalaryXaf > 0) {
-      const updatedBalances = {
-        ...bankBalances,
-        [chosenAccount]: (bankBalances[chosenAccount] ?? 0) - target.netSalaryXaf,
-      };
-      setBankBalances(updatedBalances);
-      void FirebaseSyncService.saveBankBalances(updatedBalances);
-
-      opId = `op-sal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      opId = createLedgerOperationId('op-salary');
       const newEntry: LedgerEntry = {
         id: opId,
         title: `Dépense OPEX · Salaires · ${target.employeeName}`,
@@ -7265,6 +7103,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         date: dateLabel,
         createdAt: nowIso,
         amount: target.netSalaryXaf,
+        direction: 'OUT',
         isIncome: false,
         isProcessed: true,
         account: chosenAccount,

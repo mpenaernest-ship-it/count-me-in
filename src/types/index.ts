@@ -167,6 +167,10 @@ export interface LedgerEntry {
   amount: number;
   date: string;
   createdAt?: string; // ISO date string
+  direction?: 'IN' | 'OUT';
+  voidedAt?: string;
+  voidedBy?: string;
+  voidReason?: string;
   weightOz?: number;
   goldSaleDetails?: {
     amountUsd: number;
@@ -186,6 +190,7 @@ export interface LedgerEntry {
   isProcessed?: boolean;
   isCompensation?: boolean;
   isCashNeutral?: boolean;
+  isOpeningBalance?: boolean;
   settledPurchaseAmountXaf?: number;
   settledPurchaseReferences?: string[];
   clientTransferDetails?: ClientTransferDetails;

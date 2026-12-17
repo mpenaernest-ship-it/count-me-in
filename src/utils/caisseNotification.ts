@@ -111,6 +111,7 @@ export interface CaisseMessageParams {
   details: string;
   txRef: string;
   availableBalanceAfterXaf: number;
+  operationType?: 'GOLD_PURCHASE' | 'GOLD_PURCHASE_PAYMENT' | 'CURRENCY_BUY' | 'CURRENCY_SALE' | 'CASH_DEPOSIT' | 'CASH_WITHDRAWAL';
 }
 
 export const buildCaisseOperationMessage = ({
@@ -122,6 +123,7 @@ export const buildCaisseOperationMessage = ({
   details,
   txRef,
   availableBalanceAfterXaf,
+  operationType,
 }: CaisseMessageParams): string => {
   const amountStr = formatCfaAmount(Math.abs(amountXaf));
   const maskedAcc = maskAccountNumber(phone, accountFallback);
@@ -130,12 +132,26 @@ export const buildCaisseOperationMessage = ({
     txRef.replace(/\s+/g, '').trim() || `CS.${Date.now().toString().slice(-6)}`;
   const balanceStr = formatCfaAmount(availableBalanceAfterXaf);
 
-  const headerVerb =
+  let headerVerb =
     direction === 'CREDIT'
       ? `CREDIT ${amountStr} CFA au Compte No. ${maskedAcc}`
       : direction === 'DEBIT'
       ? `DEBIT ${amountStr} CFA du Compte No. ${maskedAcc}`
       : `IMPUTATION ${amountStr} CFA sur Compte No. ${maskedAcc}`;
+
+  if (operationType === 'GOLD_PURCHASE') {
+    headerVerb = `CREDIT ${amountStr} CFA au Compte No. ${maskedAcc} ACHAT D'OR`;
+  } else if (operationType === 'GOLD_PURCHASE_PAYMENT') {
+    headerVerb = `DEBIT ${amountStr} CFA du Compte No. ${maskedAcc} REGLEMENT ACHAT D'OR`;
+  } else if (operationType === 'CURRENCY_BUY') {
+    headerVerb = `DEBIT ${amountStr} CFA du Compte No. ${maskedAcc} ACHAT DE DEVISE`;
+  } else if (operationType === 'CURRENCY_SALE') {
+    headerVerb = `CREDIT ${amountStr} CFA au Compte No. ${maskedAcc} VENTE DE DEVISE`;
+  } else if (operationType === 'CASH_DEPOSIT') {
+    headerVerb = `CREDIT ${amountStr} CFA au Compte No. ${maskedAcc} DEPOT CAISSE`;
+  } else if (operationType === 'CASH_WITHDRAWAL') {
+    headerVerb = `DEBIT ${amountStr} CFA du Compte No. ${maskedAcc} RETRAIT CAISSE`;
+  }
 
   const line1 = [headerVerb, cleanDetails, `REF:${cleanRef}`].filter(Boolean).join(' ');
   const line2 = `${contactName.trim() || 'Client'} Votre solde disponible est : ${balanceStr} CFA`;

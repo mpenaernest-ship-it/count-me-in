@@ -64,6 +64,7 @@ import { OfficialBankDepositSlipModal } from '../banks/OfficialBankDepositSlipMo
 import { BankDepositForm } from '../banks/BankDepositForm';
 import {
   CaisseWhatsAppNotifyResult,
+  CaisseMessageParams,
   computeContactNetPositionXaf,
   getCaisseAutoWhatsappEnabled,
   resolveContactRecord,
@@ -208,7 +209,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const [sourceDeleteError, setSourceDeleteError] = useState<string | null>(null);
   const [sourceActionFeedback, setSourceActionFeedback] = useState<string | null>(null);
 
-  // Lien obligatoire Caisse (Dépôt / Retrait) <-> État des Comptes Sources (Régler solde)
+  // Lien Caisse (Dépôt / Retrait) <-> État des Comptes Sources
   const [caisseSettlementTarget, setCaisseSettlementTarget] = useState<string>('AUTO');
   const [settlingSourceAccount, setSettlingSourceAccount] = useState<ContactPosition | null>(null);
   const [settleDirection, setSettleDirection] = useState<'pay_out' | 'collect_in'>('pay_out');
@@ -945,7 +946,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       setRedirectBanner(
         redirect.direction === 'collect_in'
           ? `Encaissement ouvert dans Caisse${redirect.contactName ? ` (${redirect.contactName})` : ''} : vérifiez le compte de trésorerie et cliquez sur « Dépôt · Encaisser ».`
-          : `Règlement ouvert dans Caisse${redirect.contactName ? ` (${redirect.contactName})` : ''} : vérifiez le compte de trésorerie et cliquez sur « Retrait · Régler solde ».`
+          : `Retrait ouvert dans Caisse${redirect.contactName ? ` (${redirect.contactName})` : ''} : vérifiez le compte de trésorerie avant de valider.`
       );
     }
     store.clearCashPaymentRedirect();
@@ -1103,6 +1104,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     beforeBalanceXaf,
     deltaXaf,
     target = 'caisse',
+    operationType,
   }: {
     direction: 'CREDIT' | 'DEBIT' | 'COMPENSATION';
     amountXaf: number;
@@ -1115,6 +1117,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     beforeBalanceXaf: number;
     deltaXaf: number;
     target?: 'caisse' | 'client_transfer';
+    operationType?: CaisseMessageParams['operationType'];
   }) => {
     const matched = resolveContactRecord(store.contacts, contactName, contactReference, phone);
     const resolvedName = matched?.name || contactName;
@@ -1133,6 +1136,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       details,
       txRef,
       availableBalanceAfterXaf,
+      operationType,
     }).then((result) => {
       if (target === 'client_transfer') {
         setClientTransferWaFeedback(result);
@@ -1345,6 +1349,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           txRef: res.reference,
           beforeBalanceXaf,
           deltaXaf: 0,
+          operationType: 'GOLD_PURCHASE_PAYMENT',
         });
       } else if (shouldLinkSettlement && selectedContactPosition) {
         const parsed = parseSettlementTargetKey(
@@ -1964,6 +1969,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       return tokens.some((t) => lower === t);
     };
     return store.operations.filter((op) => {
+      if (op.voidedAt) return false;
       if (
         op.id.startsWith('op-curbuy-') ||
         op.id.startsWith('op-cursell-') ||
@@ -2889,12 +2895,12 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       });
   }, [isNewClient, selectedContactRef, customClientName, store.contacts, store.purchases]);
 
-  const approHistory = store.operations.filter((op) => op.isTransfer && !op.isDeposit);
-  const clientTransfersHistory = store.operations.filter((op) => op.isClientTransfer);
+  const approHistory = store.operations.filter((op) => !op.voidedAt && op.isTransfer && !op.isDeposit);
+  const clientTransfersHistory = store.operations.filter((op) => !op.voidedAt && op.isClientTransfer);
   const bankDepositsHistory = store.operations.filter(
-    (op) => op.isDeposit && (op.isTransfer || op.depositDetails || op.title.toLowerCase().includes('versement caisse'))
+    (op) => !op.voidedAt && op.isDeposit && (op.isTransfer || op.depositDetails || op.title.toLowerCase().includes('versement caisse'))
   );
-  const allDepositsHistory = store.operations.filter((op) => op.isDeposit);
+  const allDepositsHistory = store.operations.filter((op) => !op.voidedAt && op.isDeposit);
   const filteredCashDeletionHistory = useMemo(() => {
     const query = deletionHistoryQuery.trim().toLowerCase();
     return [...store.cashDeletionHistory]
@@ -3755,13 +3761,6 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                                 <span className="text-[10px] text-[#7D8176]">
                                   Lié à la Caisse (Dépôt / Retrait)
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenSettleSourceModal(selectedContactPosition)}
-                                  className="px-2.5 py-1 rounded-lg bg-[#D39725] hover:bg-[#B8801A] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors"
-                                >
-                                  Régler solde
-                                </button>
                               </div>
                             )}
                         </>
@@ -3769,90 +3768,6 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                     </div>
                   )}
 
-                  {/* Lien Règlement direct depuis la barre Dépôt / Retrait */}
-                  {!caisseOpexMode &&
-                    selectedContactPosition &&
-                    (selectedContactOpenItems.payables.length > 0 ||
-                      selectedContactOpenItems.receivables.length > 0) && (
-                      <div className="p-3 rounded-xl bg-amber-50/60 border border-[#E8D8BE] space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-bold text-[#192A24]">
-                            Affectation Règlement (Dépôt / Retrait)
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const pickedPay = selectedContactOpenItems.payables.find(
-                                (i) => i.key === caisseSettlementTarget
-                              );
-                              const pickedRec = selectedContactOpenItems.receivables.find(
-                                (i) => i.key === caisseSettlementTarget
-                              );
-                              const amtToFill = pickedPay
-                                ? pickedPay.remainingXaf
-                                : pickedRec
-                                ? pickedRec.remainingXaf
-                                : selectedContactOpenItems.totalPayablesXaf > 0
-                                ? selectedContactOpenItems.totalPayablesXaf
-                                : selectedContactOpenItems.totalReceivablesXaf;
-                              if (amtToFill > 0) {
-                                setCaisseAmount(String(amtToFill));
-                              }
-                            }}
-                            className="text-[10px] font-bold text-[#9E731B] hover:text-[#192A24] underline cursor-pointer"
-                          >
-                            Remplir le solde
-                          </button>
-                        </div>
-                        <select
-                          value={caisseSettlementTarget}
-                          onChange={(e) => setCaisseSettlementTarget(e.target.value)}
-                          aria-label="Affectation du dépôt ou retrait sur les dettes et créances"
-                          className="w-full px-3 py-2 bg-white rounded-lg border border-[#E8D8BE] text-[11px] font-semibold text-[#192A24] focus:outline-none focus:ring-2 focus:ring-[#D39725]/40"
-                        >
-                          <option value="AUTO">
-                            Auto : imputer sur les soldes ouverts (FIFO)
-                          </option>
-                          {selectedContactOpenItems.receivables.length > 0 && (
-                            <optgroup label="Créances à encaisser (via Dépôt)">
-                              {selectedContactOpenItems.receivables.map((item) => (
-                                <option key={item.key} value={item.key}>
-                                  [Dépôt] {item.label} · {formatMoney(item.remainingXaf)} F
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          {selectedContactOpenItems.payables.length > 0 && (
-                            <optgroup label="Dettes à régler (Achats à crédit / partiels)">
-                              {selectedContactOpenItems.payables.map((item) => (
-                                <option key={item.key} value={item.key}>
-                                  {item.targetType === 'gold_purchase' ? '[Achat Or] ' : '[Retrait] '}
-                                  {item.label} · {formatMoney(item.remainingXaf)} F
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          <option value="FREE">
-                            Dépôt / Retrait libre (compte cash uniquement)
-                          </option>
-                        </select>
-                        {selectedContactOpenItems.payables.some((i) => i.targetType === 'gold_purchase') && (
-                          <div className="pt-1 flex flex-col gap-1.5 border-t border-[#E8D8BE]/70">
-                            <div className="text-[10px] text-[#7D8176]">
-                              Dépôt sur compte fournisseur : déduit de <strong>{caisseSourceAccount}</strong> et règle directement l&apos;achat dans <strong>Achats d&apos;or brut &amp; bijoux</strong>.
-                            </div>
-                            <button
-                              type="button"
-                              onClick={handleSettleGoldPurchaseByDeposit}
-                              className="w-full py-2 px-3 rounded-lg bg-[#D39725] hover:bg-[#B8801A] text-white text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              <Wallet size={13} />
-                              <span>Régler achat Or (Dépôt compte fournisseur)</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
                 </div>
 
                 {/* 2. Compte de Trésorerie CAMS GOLD (où entre / sort l'argent) */}
@@ -3972,8 +3887,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                         ? selectedContactOpenItems.payables.find(
                             (i) => i.key === caisseSettlementTarget
                           )?.targetType === 'gold_purchase'
-                          ? 'Dépôt compte · Régler achat Or'
-                          : 'Dépôt compte · Régler dette'
+                          ? 'Dépôt compte · Achat Or'
+                          : 'Dépôt compte · Dette'
                         : selectedContactPosition &&
                           caisseSettlementTarget !== 'FREE' &&
                           (selectedContactOpenItems.receivables.some(
@@ -4008,7 +3923,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                           ) ||
                             (caisseSettlementTarget === 'AUTO' &&
                               selectedContactOpenItems.payables.length > 0))
-                        ? 'Retrait · Régler solde'
+                        ? 'Retrait · Solde'
                         : 'Retrait (- Contact)'}
                     </span>
                   </button>
@@ -5006,28 +4921,6 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                           </td>
                           <td className="py-3 px-4 text-right">
                             <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                              {canDepotRetrait &&
-                                (pos.netPositionXaf !== 0 ||
-                                  pos.goldRemainingXaf > 0 ||
-                                  pos.salesRemainingXaf > 0 ||
-                                  pos.currencyWeOweXaf > 0 ||
-                                  pos.currencyOwedToUsXaf > 0 ||
-                                  pos.loansWeOweXaf > 0 ||
-                                  pos.loansOwedToUsXaf > 0 ||
-                                  pos.cashDepositNetXaf !== 0) && (
-                                  <button
-                                    type="button"
-                                    title="Régler le solde directement depuis la Caisse (Dépôt / Retrait)"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenSettleSourceModal(pos);
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D39725] hover:bg-[#B8801A] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors"
-                                  >
-                                    <Wallet size={12} />
-                                    <span>Régler solde</span>
-                                  </button>
-                                )}
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -5478,61 +5371,6 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                   />
                 </div>
               </div>
-
-              {/* Affectation directe à un achat d'or brut / bijoux à crédit ou partiel */}
-              {clientTransferContactPurchases.length > 0 && (
-                <div className="p-3 rounded-xl bg-amber-50/70 border border-[#E8D8BE] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-[11px] font-bold text-[#192A24]">
-                      Régler un achat d&apos;or à crédit / partiel (optionnel)
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const chosen = clientTransferContactPurchases.find(
-                          (item) => item.purchase.id === clientTransferPurchaseId
-                        );
-                        const amtToFill = chosen
-                          ? chosen.remaining
-                          : clientTransferContactPurchases.reduce((s, item) => s + item.remaining, 0);
-                        if (amtToFill > 0) setClientTransferAmount(String(amtToFill));
-                      }}
-                      className="text-[10px] font-bold text-[#9E731B] hover:text-[#192A24] underline cursor-pointer"
-                    >
-                      Remplir le solde
-                    </button>
-                  </div>
-                  <select
-                    value={clientTransferPurchaseId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setClientTransferPurchaseId(val);
-                      if (val === 'AUTO') {
-                        const tot = clientTransferContactPurchases.reduce((s, item) => s + item.remaining, 0);
-                        if (tot > 0 && !clientTransferAmount) setClientTransferAmount(String(tot));
-                      } else if (val !== 'NONE') {
-                        const found = clientTransferContactPurchases.find((item) => item.purchase.id === val);
-                        if (found && !clientTransferAmount) setClientTransferAmount(String(found.remaining));
-                      }
-                    }}
-                    className="w-full px-3 py-2 bg-white rounded-lg border border-[#E8D8BE] text-[11px] font-semibold text-[#192A24]"
-                  >
-                    <option value="NONE">— Virement libre (sans imputation directe sur achat)</option>
-                    <option value="AUTO">
-                      Auto : solder les achats d&apos;or ouverts (FIFO ·{' '}
-                      {formatMoney(
-                        clientTransferContactPurchases.reduce((s, item) => s + item.remaining, 0)
-                      )}{' '}
-                      FCFA)
-                    </option>
-                    {clientTransferContactPurchases.map(({ purchase, remaining }) => (
-                      <option key={purchase.id} value={purchase.id}>
-                        {purchase.reference} · {purchase.goldCategory} · Reste {formatMoney(remaining)} FCFA
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
 
               {/* Motif / Référence */}
               <div>
