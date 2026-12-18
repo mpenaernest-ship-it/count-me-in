@@ -182,6 +182,11 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const [editAmount, setEditAmount] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editDirection, setEditDirection] = useState<'IN' | 'OUT'>('IN');
+  const [editAccount, setEditAccount] = useState('');
+  const [editDepositor, setEditDepositor] = useState('');
+  const [editBeneficiary, setEditBeneficiary] = useState('');
+  const [editReference, setEditReference] = useState('');
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [confirmDeleteEditingOp, setConfirmDeleteEditingOp] = useState(false);
@@ -1813,6 +1818,11 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     setEditAmount(String(op.amount));
     setEditDate(op.date);
     setEditNotes(op.notes || '');
+    setEditDirection(op.isIncome ? 'IN' : 'OUT');
+    setEditAccount(op.account || '');
+    setEditDepositor(op.depositor || '');
+    setEditBeneficiary(op.beneficiary || '');
+    setEditReference(op.reference || '');
     setEditSuccess(null);
     setEditError(null);
     setConfirmDeleteEditingOp(false);
@@ -1834,6 +1844,12 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         amount: amt,
         date: editDate.trim(),
         notes: editNotes.trim(),
+        direction: editDirection,
+        isIncome: editDirection === 'IN',
+        account: editAccount.trim() || undefined,
+        depositor: editDepositor.trim() || undefined,
+        beneficiary: editBeneficiary.trim() || undefined,
+        reference: editReference.trim() || undefined,
       });
       setEditSuccess('Opération mise à jour avec succès.');
       setTimeout(() => {
@@ -6640,6 +6656,30 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
 
             <div className="grid grid-cols-2 gap-3">
               <div>
+                <label className="block text-xs font-bold text-[#192A24] mb-1">Sens de l'écriture</label>
+                <select
+                  value={editDirection}
+                  onChange={(e) => setEditDirection(e.target.value as 'IN' | 'OUT')}
+                  className="w-full px-3.5 py-2 bg-[#FAF8F3] rounded-xl border border-[#E8D8BE] text-xs font-bold text-[#192A24]"
+                >
+                  <option value="IN">Entrée / Crédit</option>
+                  <option value="OUT">Sortie / Débit</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#192A24] mb-1">Compte / Banque / Caisse</label>
+                <input
+                  type="text"
+                  value={editAccount}
+                  onChange={(e) => setEditAccount(e.target.value)}
+                  placeholder="Caisse (espèces)"
+                  className="w-full px-3.5 py-2 bg-[#FAF8F3] rounded-xl border border-[#E8D8BE] text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
                 <label className="block text-xs font-bold text-[#192A24] mb-1">Montant (FCFA) *</label>
                 <input
                   type="text"
@@ -6657,6 +6697,36 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                   value={editDate}
                   onChange={(e) => setEditDate(e.target.value)}
                   className="w-full px-3.5 py-2 bg-[#FAF8F3] rounded-xl border border-[#E8D8BE] text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#192A24] mb-1">Déposant</label>
+                <input
+                  type="text"
+                  value={editDepositor}
+                  onChange={(e) => setEditDepositor(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-[#FAF8F3] rounded-xl border border-[#E8D8BE] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#192A24] mb-1">Bénéficiaire</label>
+                <input
+                  type="text"
+                  value={editBeneficiary}
+                  onChange={(e) => setEditBeneficiary(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-[#FAF8F3] rounded-xl border border-[#E8D8BE] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#192A24] mb-1">Référence</label>
+                <input
+                  type="text"
+                  value={editReference}
+                  onChange={(e) => setEditReference(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-[#FAF8F3] rounded-xl border border-[#E8D8BE] text-xs font-mono"
                 />
               </div>
             </div>

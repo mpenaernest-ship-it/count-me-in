@@ -2317,6 +2317,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const updatedOp: LedgerEntry = { ...oldOp, ...updates };
 
     setOperations((prev) => prev.map((o) => (o.id === operationId ? updatedOp : o)));
+    const cashKey =
+      Object.keys(bankBalances).find((key) => key.toLowerCase().includes('caisse')) ||
+      'Caisse (espèces)';
+    setBankBalances((previous) => {
+      const next = { ...previous };
+      reverseOperationBalanceImpact(oldOp, next, cashKey);
+      applyOperationBalanceImpact(updatedOp, next, cashKey);
+      return next;
+    });
     FirebaseSyncService.saveOperation(updatedOp);
   };
 
@@ -2375,6 +2384,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         Object.keys(balances).find((k) => op.subtitle.toLowerCase().includes(k.toLowerCase())) ||
         cashKey;
       balances[targetAcc] = (balances[targetAcc] ?? 0) + (op.isIncome ? -op.amount : op.amount);
+      changed = true;
+    }
+    return changed;
+  };
+
+  const applyOperationBalanceImpact = (
+    op: LedgerEntry,
+    balances: Record<string, number>,
+    cashKey: string
+  ): boolean => {
+    if (op.isCashNeutral) return false;
+    if (isCompensationOperation(op)) {
+      if (balances[cashKey] === undefined) return false;
+      balances[cashKey] =
+        (balances[cashKey] ?? 0) + (isCashDepositOperation(op) ? op.amount : -op.amount);
+      return true;
+    }
+    let changed = false;
+    if (op.isTransfer && op.isDeposit && op.depositDetails) {
+      const fromAcc = op.depositDetails.fromAccount || cashKey;
+      const toAcc = op.depositDetails.targetBank;
+      if (balances[fromAcc] !== undefined) {
+        balances[fromAcc] = (balances[fromAcc] ?? 0) - op.amount;
+        changed = true;
+      }
+      if (toAcc && balances[toAcc] !== undefined) {
+        balances[toAcc] = (balances[toAcc] ?? 0) + op.amount;
+        changed = true;
+      }
+      return changed;
+    }
+    if (op.isTransfer && op.subtitle.includes('→')) {
+      const [fromAcc, toAcc] = op.subtitle.split('→').map((s) => s.trim());
+      if (fromAcc && balances[fromAcc] !== undefined) {
+        balances[fromAcc] = (balances[fromAcc] ?? 0) - op.amount;
+        changed = true;
+      }
+      if (toAcc && balances[toAcc] !== undefined) {
+        balances[toAcc] = (balances[toAcc] ?? 0) + op.amount;
+        changed = true;
+      }
+      return changed;
+    }
+    if (op.isClientTransfer) {
+      const fromAcc = op.clientTransferDetails?.fromAccount || op.account || cashKey;
+      if (fromAcc) {
+        balances[fromAcc] = (balances[fromAcc] ?? 0) - op.amount;
+        changed = true;
+      }
+      return changed;
+    }
+    if (op.amount > 0) {
+      const targetAcc =
+        op.account ||
+        Object.keys(balances).find((key) => op.subtitle.toLowerCase().includes(key.toLowerCase())) ||
+        cashKey;
+      balances[targetAcc] = (balances[targetAcc] ?? 0) + (op.isIncome ? op.amount : -op.amount);
       changed = true;
     }
     return changed;
