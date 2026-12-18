@@ -2695,29 +2695,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (renameLinkedRecords && oldLower && oldLower !== cleanName.toLowerCase()) {
       const matchesOld = (val?: string) => Boolean(val && val.trim().toLowerCase() === oldLower);
+      const matchSourceIdentity = (values: Array<string | undefined>) => {
+        const identityTokens = [previousName, reference, cleanPhone, phone]
+          .map((value) => value?.trim().toLowerCase())
+          .filter((value): value is string => Boolean(value));
+        return values.some((value) => {
+          const cleanValue = value?.trim().toLowerCase();
+          if (!cleanValue) return false;
+          if (identityTokens.some((token) => cleanValue === token)) return true;
+          const digits = cleanValue.replace(/\D/g, '');
+          const knownDigits = identityTokens
+            .map((token) => token.replace(/\D/g, ''))
+            .filter((token) => token.length >= 6);
+          return digits.length >= 6 &&
+            knownDigits.some((known) => known === digits || known.includes(digits) || digits.includes(known));
+        });
+      };
 
       setOperations((prev) =>
         prev.map((op) => {
           let changed = false;
           const nextOp: LedgerEntry = { ...op };
-          if (matchesOld(op.depositor)) {
+          if (matchSourceIdentity([op.depositor, op.subtitle, op.title, op.reference])) {
+            if (matchesOld(op.depositor)) nextOp.depositor = cleanName;
+            if (op.title.toLowerCase().includes(oldLower)) {
+              nextOp.title = op.title.replace(new RegExp(previousName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), cleanName);
+            }
+            if (op.subtitle.toLowerCase().includes(oldLower)) {
+              nextOp.subtitle = op.subtitle.replace(new RegExp(previousName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), cleanName);
+            }
+            changed = nextOp.depositor !== op.depositor || nextOp.beneficiary !== op.beneficiary ||
+              nextOp.title !== op.title || nextOp.subtitle !== op.subtitle;
+          }
+          if (matchSourceIdentity([op.depositor])) {
             nextOp.depositor = cleanName;
             if (op.title.toLowerCase().startsWith('dépôt · ')) {
               nextOp.title = `Dépôt · ${cleanName}`;
             }
             changed = true;
           }
-          if (matchesOld(op.beneficiary)) {
+          if (matchSourceIdentity([op.beneficiary])) {
             nextOp.beneficiary = cleanName;
             if (op.title.toLowerCase().startsWith('retrait · ')) {
               nextOp.title = `Retrait · ${cleanName}`;
+            }
+            if (op.subtitle.toLowerCase().includes(oldLower)) {
+              nextOp.subtitle = op.subtitle.replace(new RegExp(previousName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), cleanName);
             }
             if (op.subtitle.toLowerCase().endsWith(` · ${oldLower}`)) {
               nextOp.subtitle = `${op.subtitle.slice(0, op.subtitle.length - previousName.trim().length)}${cleanName}`;
             }
             changed = true;
           }
-          if (op.clientTransferDetails && matchesOld(op.clientTransferDetails.clientName)) {
+          if (op.clientTransferDetails && matchSourceIdentity([op.clientTransferDetails.clientName])) {
             nextOp.clientTransferDetails = {
               ...op.clientTransferDetails,
               clientName: cleanName,
@@ -2737,8 +2767,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setPurchases((prev) =>
         prev.map((p) => {
-          if (!matchesOld(p.supplier)) return p;
-          const updatedPurchase = { ...p, supplier: cleanName };
+          if (!matchSourceIdentity([
+            p.supplier,
+            p.supplierReference,
+            p.supplierPhone,
+            p.description,
+          ])) return p;
+          const updatedPurchase = {
+            ...p,
+            supplier: cleanName,
+            supplierPhone: cleanPhone || p.supplierPhone,
+            supplierReference: reference || p.supplierReference,
+          };
           FirebaseSyncService.savePurchase(updatedPurchase);
           return updatedPurchase;
         })
@@ -2748,7 +2788,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         prev.map((s) => {
           const hit =
             (reference && (s.clientReference === reference || s.clientId === reference)) ||
-            matchesOld(s.clientName);
+            matchSourceIdentity([s.clientName, s.clientReference, s.clientPhone, s.clientId]);
           if (!hit) return s;
           const updatedSale: SaleRecord = {
             ...s,
@@ -2763,13 +2803,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       let curChanged = false;
       const nextCurMovements = currencyStockMovements.map((m) => {
-        if (!matchesOld(m.contact)) return m;
+        if (!matchSourceIdentity([m.contact, m.label, m.referenceId])) return m;
         curChanged = true;
         return { ...m, contact: cleanName };
       });
       let goldCurChanged = false;
       const nextGoldCurMovements = goldCurrencyMovements.map((m) => {
-        if (!matchesOld(m.contact)) return m;
+        if (!matchSourceIdentity([m.contact, m.label, m.referenceId])) return m;
         goldCurChanged = true;
         return { ...m, contact: cleanName };
       });
@@ -2784,7 +2824,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       setLoans((prev) =>
         prev.map((l) => {
-          if (!matchesOld(l.partnerName)) return l;
+          if (!matchSourceIdentity([l.partnerName, l.partnerId ? String(l.partnerId) : undefined, l.reference])) return l;
           const updated = { ...l, partnerName: cleanName };
           void FirebaseSyncService.saveLoan(updated);
           return updated;

@@ -1982,7 +1982,14 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     const matchesVal = (val?: string) => {
       if (!val) return false;
       const lower = val.trim().toLowerCase();
-      return tokens.some((t) => lower === t);
+      if (tokens.some((t) => lower === t)) return true;
+      const digits = lower.replace(/\D/g, '');
+      if (digits.length < 6) return false;
+      return tokens.some((token) => {
+        const tokenDigits = token.replace(/\D/g, '');
+        return tokenDigits.length >= 6 &&
+          (tokenDigits === digits || tokenDigits.includes(digits) || digits.includes(tokenDigits));
+      });
     };
     return store.operations.filter((op) => {
       if (op.voidedAt) return false;
