@@ -59,11 +59,12 @@ export const Modal: React.FC<{
   children: React.ReactNode;
   maxWidth?: string;
   printMode?: boolean;
-}> = ({ isOpen, onClose, title, children, maxWidth = 'max-w-xl', printMode = false }) => {
+  zIndex?: string;
+}> = ({ isOpen, onClose, title, children, maxWidth = 'max-w-xl', printMode = false, zIndex = 'z-50' }) => {
   if (!isOpen) return null;
 
   return (
-    <div className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs ${printMode ? 'print-modal-backdrop' : ''}`}>
+    <div className={`fixed inset-0 ${zIndex} flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs ${printMode ? 'print-modal-backdrop' : ''}`}>
       <div
         className={`bg-[#FFFDFA] w-full ${maxWidth} rounded-2xl border border-[#E8D8BE] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col ${printMode ? 'print-modal-container' : ''}`}
       >

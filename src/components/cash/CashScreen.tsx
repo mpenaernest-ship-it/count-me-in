@@ -6619,6 +6619,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           onClose={() => setEditingOp(null)}
           title={`Modifier l'opération : ${editingOp.title}`}
           maxWidth="max-w-lg"
+          zIndex="z-[70]"
         >
           <form onSubmit={handleSaveEditOp} className="space-y-4">
             {editSuccess && (
