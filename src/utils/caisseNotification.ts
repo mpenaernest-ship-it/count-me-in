@@ -154,7 +154,7 @@ export const buildCaisseOperationMessage = ({
   }
 
   const line1 = [headerVerb, cleanDetails, `REF:${cleanRef}`].filter(Boolean).join(' ');
-  const line2 = `${contactName.trim() || 'Client'} Votre solde disponible est : ${balanceStr} CFA`;
+  const line2 = `${contactName.trim() || 'Client'} Votre solde disponible est : *${balanceStr} CFA*`;
   return `${line1}\n${line2}`;
 };
 

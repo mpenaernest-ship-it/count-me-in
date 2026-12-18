@@ -376,14 +376,14 @@ export const StockScreen: React.FC<{
 
       void sendCaisseWhatsAppNotification({
         enabled: getCaisseAutoWhatsappEnabled(),
-        direction: 'DEBIT',
+        direction: 'CREDIT',
         amountXaf: totalXaf,
         contactName: buyContactRecord?.name || buyContact.trim(),
         phone: buyContactRecord?.phone,
         accountFallback: buyContactRecord?.reference,
         details: `${formatNumber(amountNum, 2)} ${buyCurrencyCode} @ ${formatMoney(rateNum)} FCFA${isGoldCur ? ' · DEVISE D’OR' : ''}${buyNotes.trim() ? ` · ${buyNotes.trim().toUpperCase()}` : ''}`,
         txRef: `ACHAT-${Date.now().toString().slice(-8)}`,
-        availableBalanceAfterXaf: beforeBalanceXaf - totalXaf,
+        availableBalanceAfterXaf: beforeBalanceXaf + totalXaf,
         operationType: 'CURRENCY_BUY',
       });
 
@@ -458,7 +458,7 @@ export const StockScreen: React.FC<{
       const txRef = `VENTE-${Date.now().toString().slice(-8)}`;
       void sendCaisseWhatsAppNotification({
         enabled: getCaisseAutoWhatsappEnabled(),
-        direction: 'CREDIT',
+        direction: 'DEBIT',
         amountXaf: totalXaf,
         contactName: sellContactRecord?.name || sellContact.trim(),
         phone: sellContactRecord?.phone,
