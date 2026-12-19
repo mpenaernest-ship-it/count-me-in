@@ -180,6 +180,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const [editTitle, setEditTitle] = useState('');
   const [editSubtitle, setEditSubtitle] = useState('');
   const [editAmount, setEditAmount] = useState('');
+  const [originalEditAmount, setOriginalEditAmount] = useState(0);
   const [editDate, setEditDate] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editDirection, setEditDirection] = useState<'IN' | 'OUT'>('IN');
@@ -1108,6 +1109,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     txRef,
     beforeBalanceXaf,
     deltaXaf,
+    availableCashBalanceAfterXaf,
     target = 'caisse',
     operationType,
   }: {
@@ -1121,6 +1123,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     txRef: string;
     beforeBalanceXaf: number;
     deltaXaf: number;
+    availableCashBalanceAfterXaf?: number;
     target?: 'caisse' | 'client_transfer';
     operationType?: CaisseMessageParams['operationType'];
   }) => {
@@ -1141,6 +1144,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       details,
       txRef,
       availableBalanceAfterXaf,
+      availableCashBalanceAfterXaf,
       operationType,
     }).then((result) => {
       if (target === 'client_transfer') {
@@ -1353,7 +1357,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           details: settledDesc || caisseMotif.trim() || 'REGLEMENT COMPTE FOURNISSEUR',
           txRef: res.reference,
           beforeBalanceXaf,
-          deltaXaf: 0,
+          deltaXaf: -res.settledAmountXaf,
+          availableCashBalanceAfterXaf: (store.bankBalances[caisseSourceAccount] ?? 0) - res.settledAmountXaf,
           operationType: 'GOLD_PURCHASE_PAYMENT',
         });
       } else if (shouldLinkSettlement && selectedContactPosition) {
@@ -1390,7 +1395,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           details: settledDesc || caisseMotif.trim() || 'DEPOT ENCAISSEMENT',
           txRef: res.reference,
           beforeBalanceXaf,
-          deltaXaf: 0,
+          deltaXaf: res.settledAmountXaf,
+          availableCashBalanceAfterXaf: (store.bankBalances[caisseSourceAccount] ?? 0) + res.settledAmountXaf,
         });
       } else {
         const res = store.depositCash({
@@ -1416,6 +1422,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
             txRef: res.reference,
             beforeBalanceXaf,
             deltaXaf: amt,
+            availableCashBalanceAfterXaf: (store.bankBalances[caisseSourceAccount] ?? 0) + amt,
           });
         }
       }
@@ -1492,7 +1499,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         details: settledDesc || caisseMotif.trim() || 'REGLEMENT ACHAT OR',
         txRef: res.reference,
         beforeBalanceXaf,
-        deltaXaf: 0,
+        deltaXaf: -res.settledAmountXaf,
+        availableCashBalanceAfterXaf: (store.bankBalances[caisseSourceAccount] ?? 0) - res.settledAmountXaf,
       });
       setCaisseAmount('');
       setCaisseMotif('');
@@ -1545,6 +1553,37 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           type: 'success',
           message: `Dépense OPEX (${caisseOpexCategory}) de ${formatMoney(amt)} FCFA débitée sur ${caisseSourceAccount}.`,
         });
+        if (contactLabel) {
+          const beforeOpexBalance = computeContactNetPositionXaf(
+            {
+              name: contactLabel,
+              reference: selectedContactPosition?.reference || contactSearchContext.matchedContact?.reference,
+              phone: selectedContactPosition?.phone || contactSearchContext.matchedContact?.phone,
+            },
+            {
+              contacts: store.contacts,
+              purchases: store.purchases,
+              saleRecords: store.saleRecords,
+              loans: store.loans,
+              operations: store.operations,
+              currencyStockMovements: store.currencyStockMovements,
+              goldCurrencyMovements: store.goldCurrencyMovements,
+              officialUsdRate: store.purchaseFormulaConfig.officialUsdRate,
+            }
+          );
+          dispatchCaisseContactWhatsapp({
+            direction: 'DEBIT',
+            amountXaf: amt,
+            contactName: contactLabel,
+            contactReference: selectedContactPosition?.reference || contactSearchContext.matchedContact?.reference,
+            phone: selectedContactPosition?.phone || contactSearchContext.matchedContact?.phone,
+            details: `${caisseOpexCategory}${motifLabel ? ` - ${motifLabel}` : ''}`.toUpperCase(),
+            txRef: `OPEX-${Date.now().toString().slice(-6)}`,
+            beforeBalanceXaf: beforeOpexBalance,
+            deltaXaf: 0,
+            availableCashBalanceAfterXaf: (store.bankBalances[caisseSourceAccount] ?? 0) - amt,
+          });
+        }
         setCaisseAmount('');
         setCaisseMotif('');
         setTimeout(() => setCaisseFeedback(null), 4000);
@@ -1627,7 +1666,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           details: settledDesc || motifLabel || 'RETRAIT REGLEMENT',
           txRef: res.reference,
           beforeBalanceXaf,
-          deltaXaf: 0,
+          deltaXaf: -res.settledAmountXaf,
+          availableCashBalanceAfterXaf: (store.bankBalances[caisseSourceAccount] ?? 0) - res.settledAmountXaf,
         });
       } else {
         const res = store.withdrawCash({
@@ -1652,6 +1692,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
             txRef: res.reference,
             beforeBalanceXaf,
             deltaXaf: -amt,
+            availableCashBalanceAfterXaf: (store.bankBalances[caisseSourceAccount] ?? 0) - amt,
           });
         }
       }
@@ -1791,11 +1832,19 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         txRef: res.reference,
         beforeBalanceXaf,
         deltaXaf:
-          isComp || settleTargetKey !== 'cash_balance'
+          isComp
             ? 0
+            : settleTargetKey === 'cash_balance'
+            ? settleDirection === 'collect_in'
+              ? amt
+              : -amt
             : settleDirection === 'collect_in'
-            ? amt
-            : -amt,
+            ? res.settledAmountXaf
+            : -res.settledAmountXaf,
+        availableCashBalanceAfterXaf:
+          settleDirection === 'collect_in'
+            ? (store.bankBalances[settleAccount] ?? 0) + res.settledAmountXaf
+            : (store.bankBalances[settleAccount] ?? 0) - res.settledAmountXaf,
       });
 
       setCaisseContact(settlingSourceAccount.name);
@@ -1815,7 +1864,9 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     setEditingOp(op);
     setEditTitle(op.title);
     setEditSubtitle(op.subtitle);
-    setEditAmount(String(op.amount));
+    const originalAmount = Math.max(0, Math.round(Number(op.amount) || 0));
+    setOriginalEditAmount(originalAmount);
+    setEditAmount(String(originalAmount));
     setEditDate(op.date);
     setEditNotes(op.notes || '');
     setEditDirection(op.isIncome ? 'IN' : 'OUT');
@@ -1832,7 +1883,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const handleSaveEditOp = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingOp) return;
-    const amt = parseFloat(editAmount.replace(',', '.') || '0');
+    const amt = parseFloat(editAmount.replace(/\s+/g, '').replace(',', '.') || '0');
     if (amt <= 0 || !Number.isFinite(amt)) {
       setEditError('Le montant doit être supérieur à zéro.');
       return;
@@ -1970,6 +2021,18 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     }
   };
 
+  const editingSourcePosition = useMemo(
+    () =>
+      editingSourceAccount
+        ? allContactPositions.find((pos) =>
+            editingSourceAccount.reference
+              ? pos.reference === editingSourceAccount.reference
+              : pos.name.toLowerCase() === editingSourceAccount.name.trim().toLowerCase()
+          )
+        : undefined,
+    [editingSourceAccount, allContactPositions]
+  );
+
   const linkedCashOpsForEditingSource = useMemo(() => {
     if (!editingSourceAccount) return [];
     const tokens = [
@@ -1982,7 +2045,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     const matchesVal = (val?: string) => {
       if (!val) return false;
       const lower = val.trim().toLowerCase();
-      if (tokens.some((t) => lower === t)) return true;
+      if (tokens.some((t) => lower === t || lower.includes(t) || t.includes(lower))) return true;
       const digits = lower.replace(/\D/g, '');
       if (digits.length < 6) return false;
       return tokens.some((token) => {
@@ -2006,7 +2069,11 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       if (
         matchesVal(op.depositor) ||
         matchesVal(op.beneficiary) ||
-        matchesVal(op.clientTransferDetails?.clientName)
+        matchesVal(op.clientTransferDetails?.clientName) ||
+        matchesVal(op.title) ||
+        matchesVal(op.subtitle) ||
+        matchesVal(op.notes) ||
+        matchesVal(op.reference)
       ) {
         return true;
       }
@@ -2874,6 +2941,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         txRef,
         beforeBalanceXaf,
         deltaXaf: -(amount + safeFee),
+        availableCashBalanceAfterXaf:
+          (store.bankBalances[clientTransferFrom] ?? 0) - amount - safeFee,
         target: 'client_transfer',
       });
 
@@ -6688,14 +6757,26 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#192A24] mb-1">Montant (FCFA) *</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-bold text-[#192A24]">Montant (FCFA) *</label>
+                  {editingOp.amount !== originalEditAmount && (
+                    <span className="text-[10px] font-semibold text-[#9E731B]">
+                      Enregistré : {formatMoney(originalEditAmount)} F
+                    </span>
+                  )}
+                </div>
                 <input
                   type="text"
+                  inputMode="numeric"
                   required
                   value={editAmount}
                   onChange={(e) => setEditAmount(e.target.value)}
+                  placeholder={formatMoney(originalEditAmount)}
                   className="w-full px-3.5 py-2 bg-[#FAF8F3] rounded-xl border border-[#E8D8BE] text-sm font-black text-[#192A24]"
                 />
+                <div className="mt-1 text-[10px] text-[#7D8176]">
+                  Montant actuellement enregistré : <span className="font-mono font-bold text-[#192A24]">{formatMoney(originalEditAmount)} FCFA</span>
+                </div>
               </div>
 
               <div>
@@ -6835,6 +6916,47 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                 </span>
               </div>
 
+              {editingSourcePosition && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-[#E8D8BE] bg-white px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-[10px] text-[#7D8176]">Solde net du compte</div>
+                      {isAdmin && canDepotRetrait && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleOpenSettleSourceModal(editingSourcePosition);
+                            setEditingSourceAccount(null);
+                          }}
+                          className="text-[10px] font-bold text-[#9E731B] hover:text-[#7A5207] hover:underline cursor-pointer"
+                        >
+                          Régler / modifier
+                        </button>
+                      )}
+                    </div>
+                    <div className={`mt-0.5 font-mono text-sm font-black ${editingSourcePosition.netPositionXaf < 0 ? 'text-red-700' : editingSourcePosition.netPositionXaf > 0 ? 'text-emerald-700' : 'text-[#192A24]'}`}>
+                      {editingSourcePosition.netPositionXaf > 0
+                        ? `+${formatMoney(editingSourcePosition.netPositionXaf)}`
+                        : editingSourcePosition.netPositionXaf < 0
+                        ? `-${formatMoney(Math.abs(editingSourcePosition.netPositionXaf))}`
+                        : '0'} FCFA
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#E8D8BE] bg-white px-3 py-2">
+                    <div className="text-[10px] text-[#7D8176]">Dépôts confiés</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-emerald-700">
+                      +{formatMoney(editingSourcePosition.cashDepositsXaf)} FCFA
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#E8D8BE] bg-white px-3 py-2">
+                    <div className="text-[10px] text-[#7D8176]">Retraits / virements</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-red-700">
+                      -{formatMoney(editingSourcePosition.cashWithdrawalsXaf)} FCFA
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-1">
                   <label className="block text-xs font-bold text-[#192A24] mb-1">
@@ -6941,6 +7063,9 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
               {linkedCashOpsForEditingSource.length === 0 ? (
                 <div className="p-3 rounded-xl bg-[#FAF8F3] border border-[#E8D8BE] text-xs text-[#7D8176] text-center">
                   Aucune opération cash directe (dépôt / retrait / virement) trouvée pour ce compte.
+                  <div className="mt-1 text-[11px]">
+                    Pour corriger une écriture existante, fermez ce modal et utilisez son bouton « Modifier » dans l&apos;aperçu ou l&apos;historique de caisse.
+                  </div>
                 </div>
               ) : (
                 <div className="max-h-56 overflow-y-auto divide-y divide-[#F3EBDC] border border-[#E8D8BE] rounded-xl bg-[#FFFDF9]">

@@ -111,6 +111,7 @@ export interface CaisseMessageParams {
   details: string;
   txRef: string;
   availableBalanceAfterXaf: number;
+  availableCashBalanceAfterXaf?: number;
   operationType?: 'GOLD_PURCHASE' | 'GOLD_PURCHASE_PAYMENT' | 'CURRENCY_BUY' | 'CURRENCY_SALE' | 'CASH_DEPOSIT' | 'CASH_WITHDRAWAL';
 }
 
@@ -123,6 +124,7 @@ export const buildCaisseOperationMessage = ({
   details,
   txRef,
   availableBalanceAfterXaf,
+  availableCashBalanceAfterXaf,
   operationType,
 }: CaisseMessageParams): string => {
   const amountStr = formatCfaAmount(Math.abs(amountXaf));
@@ -153,9 +155,14 @@ export const buildCaisseOperationMessage = ({
     headerVerb = `DEBIT ${amountStr} CFA du Compte No. ${maskedAcc} RETRAIT CAISSE`;
   }
 
-  const line1 = [headerVerb, cleanDetails, `REF:${cleanRef}`].filter(Boolean).join(' ');
-  const line2 = `${contactName.trim() || 'Client'} Votre solde disponible est : *${balanceStr} CFA*`;
-  return `${line1}\n${line2}`;
+  const line1 = [headerVerb, `REF:${cleanRef}`].filter(Boolean).join(' ');
+  const line2 = `Motif: ${cleanDetails || 'Mouvement de caisse'}`;
+  const line3 = `${contactName.trim() || 'Client'} Votre solde disponible est : *${balanceStr} CFA*`;
+  const cashBalanceLine =
+    Number.isFinite(availableCashBalanceAfterXaf)
+      ? `Solde disponible caisse: *${formatCfaAmount(availableCashBalanceAfterXaf as number)} CFA*`
+      : '';
+  return [line1, line2, line3, cashBalanceLine].filter(Boolean).join('\n');
 };
 
 export interface StoreLedgerSnapshot {
