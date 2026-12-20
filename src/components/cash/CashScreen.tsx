@@ -1897,6 +1897,8 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
         notes: editNotes.trim(),
         direction: editDirection,
         isIncome: editDirection === 'IN',
+        isCashDeposit: editDirection === 'IN',
+        isCashWithdrawal: editDirection === 'OUT',
         account: editAccount.trim() || undefined,
         depositor: editDepositor.trim() || undefined,
         beneficiary: editBeneficiary.trim() || undefined,
@@ -2092,7 +2094,22 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
     op: LedgerEntry,
     accountName: string
   ): { side: 'DEPOT' | 'RETRAIT'; isOpex: boolean; contact: string; motif: string } | null => {
+    if (op.voidedAt) return null;
     if (op.isCashNeutral) return null;
+    if (op.title.toLowerCase().startsWith('remboursement d’achat annulé')) {
+      // Les remboursements d’achats annulés restent des entrées de caisse réelles.
+    } else {
+    const cancelledPurchase = store.purchases.find(
+      (purchase) =>
+        purchase.cancelledAt &&
+        (
+          (purchase.id.startsWith('purch-') &&
+            (op.id === `op-${purchase.id.slice('purch-'.length)}` ||
+              op.id.startsWith(`op-purchpay-${purchase.id}-`)))
+        )
+    );
+    if (cancelledPurchase) return null;
+    }
     const titleLower = op.title.toLowerCase();
     const subLower = op.subtitle.toLowerCase();
     const isOpex = titleLower.startsWith('dépense');
@@ -2640,6 +2657,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
 
       // 2. Achats d'or
       for (const p of contactCrossModuleData.purchases) {
+        if (p.cancelledAt) continue;
         const paid = (p.payments || []).reduce((sum, pay) => sum + pay.amount, 0);
         const remaining = Math.max(0, p.amount - paid);
         const weight = p.netWeightGrams ?? p.grossWeightGrams ?? 0;
@@ -3027,8 +3045,22 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
 
   const allCaisseFlows = useMemo<CaisseFlowItem[]>(() => {
     const list: CaisseFlowItem[] = [];
+    const cancelledPurchaseIds = new Set(
+      store.purchases.filter((purchase) => purchase.cancelledAt).map((purchase) => purchase.id)
+    );
     for (const op of store.operations) {
+      if (op.voidedAt) continue;
       if (op.isCashNeutral) continue;
+      const isCancelledPurchaseOperation =
+        !op.title.toLowerCase().startsWith('remboursement d’achat annulé') &&
+        Array.from(cancelledPurchaseIds).some((purchaseId) =>
+          purchaseId.startsWith('purch-') &&
+          (
+            op.id === `op-${purchaseId.slice('purch-'.length)}` ||
+            op.id.startsWith(`op-purchpay-${purchaseId}-`)
+          )
+        );
+      if (isCancelledPurchaseOperation) continue;
       const parsedDate = parseLedgerDate(op.date, op.createdAt);
       const titleLower = op.title.toLowerCase();
       const subLower = op.subtitle.toLowerCase();
@@ -3190,7 +3222,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
       }
     }
     return list;
-  }, [store.operations]);
+  }, [store.operations, store.purchases]);
 
   const filteredCaisseFlows = useMemo(() => {
     return allCaisseFlows.filter((flow) => isDateInPeriod(flow.rawDate, periodFilter));
@@ -4187,6 +4219,16 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                             </span>
                           </div>
                         )}
+                        {item.op && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditOp(item.op!)}
+                            className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#966308] hover:text-[#192A24] cursor-pointer"
+                          >
+                            <Edit3 size={10} />
+                            <span>Modifier</span>
+                          </button>
+                        )}
                       </div>
                     ))
                   )}
@@ -4218,6 +4260,16 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                               {item.account}
                             </span>
                           </div>
+                        )}
+                        {item.op && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditOp(item.op!)}
+                            className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-[#966308] hover:text-[#192A24] cursor-pointer"
+                          >
+                            <Edit3 size={10} />
+                            <span>Modifier</span>
+                          </button>
                         )}
                       </div>
                     ))

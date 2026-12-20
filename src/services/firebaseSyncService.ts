@@ -408,6 +408,15 @@ export const FirebaseSyncService = {
     }
   },
 
+  async deleteTask(taskId: string) {
+    try {
+      if (!taskId) return;
+      await deleteDoc(doc(db, 'tasks', taskId));
+    } catch (error) {
+      console.error('Firestore deleteTask error:', error);
+    }
+  },
+
   subscribeTasks(onUpdate: (items: any[], fromCache: boolean) => void) {
     try {
       return onSnapshot(

@@ -155,28 +155,6 @@ const resolveAuthAccess = async (user: User): Promise<{
   };
 };
 
-const INITIAL_STOCK_MOVEMENTS: GoldStockMovement[] = [
-  {
-    id: 'mov-init-1',
-    label: 'Achat · Moussa Diakité (ACH-2026-0001)',
-    karat: '24K',
-    weightGrams: 2,
-    date: '2026-10-18T10:15:00.000Z',
-    type: 'Achat',
-    category: 'Or brut',
-    reason: 'Stock initial achat ACH-2026-0001',
-  },
-  {
-    id: 'mov-init-2',
-    label: 'Achat · Moussa Diakité (ACH-2026-0002)',
-    karat: '22K',
-    weightGrams: 124.6,
-    date: '2026-10-18T14:30:00.000Z',
-    type: 'Achat',
-    category: 'Or brut',
-    reason: 'Stock initial achat ACH-2026-0002',
-  },
-];
 
 type PurchaseInput = {
   description: string;
@@ -526,574 +504,23 @@ interface AppContextType {
   deleteSalaryPayment: (paymentId: string) => void;
 }
 
-const INITIAL_CONTACTS: Contact[] = [
-  {
-    reference: 'CLI-00001',
-    name: 'Moussa Diakité',
-    phone: '+223 76 41 08 92',
-    city: 'Bamako',
-    roles: ['Fournisseur d’or brut'],
-    email: 'moussa.diakite@mali-gold.ml',
-    appointment: '20 oct. · 10h30',
-  },
-  {
-    reference: 'CLI-00002',
-    name: 'Awa Traoré Bijouterie',
-    phone: '+225 07 58 33 14',
-    city: 'Abidjan',
-    roles: ['Fournisseur de bijoux', 'Client de bijoux'],
-    email: 'contact@bijouterie-traore.ci',
-    appointment: '19 oct. · 15h00',
-  },
-  {
-    reference: 'CLI-00003',
-    name: 'Al Noor Gold Trading',
-    phone: '+971 4 226 8814',
-    city: 'Dubaï',
-    roles: ['Client d’or fondu', 'Client d’or brut'],
-    email: 'ops@alnoorgold.ae',
-    appointment: '24 oct. · 09h00',
-  },
-  {
-    reference: 'CLI-00004',
-    name: 'Jean-Paul Mbarga',
-    phone: '+237 6 77 21 45 09',
-    city: 'Douala',
-    roles: ['Client de devises (Change)'],
-    email: 'jp.mbarga@express-finance.cm',
-  },
-  {
-    reference: 'CLI-00005',
-    name: 'Li Wei Import-Export',
-    phone: '+86 20 8371 5562',
-    city: 'Guangzhou',
-    roles: ['Fournisseur de devises (Change)', 'Client de devises (Change)'],
-    email: 'liwei@cantongoldtraders.cn',
-  },
-  {
-    reference: 'CLI-00006',
-    name: 'Seydou Coulibaly',
-    phone: '+226 70 12 88 31',
-    city: 'Ouagadougou',
-    roles: ['Fournisseur d’or fondu'],
-    email: 'coulibaly.seydou@burkina-or.bf',
-  },
-  {
-    reference: 'CLI-00007',
-    name: 'Mr. DIEFAGA-2',
-    phone: '+971 50 892 4110',
-    city: 'Dubaï',
-    roles: ['Client d’or fondu', 'Client d’or brut'],
-    email: 'diefaga.gold@dubaitrade.ae',
-    bankName: 'Emirates NBD',
-    bankAccountNumber: 'AE290260001009823451',
-  },
-];
 
-const INITIAL_BANK_BALANCES: Record<string, number> = {
-  'Ecobank': 38412750,
-  'UBA': 21908400,
-  'Orabank': 9645100,
-  'Caisse (espèces)': 6284500,
-};
 
-const INITIAL_OPERATIONS: LedgerEntry[] = [
-  {
-    id: 'op-1',
-    title: 'Achat 2 g · 24K',
-    subtitle: 'Moussa Diakité',
-    amount: 89000,
-    date: '18 oct. 2026',
-    isIncome: false,
-    isProcessed: false,
-  },
-  {
-    id: 'op-2',
-    title: 'Échange CNY · Chine',
-    subtitle: 'Li Wei Import-Export',
-    amount: 4156450,
-    date: '18 oct. 2026',
-    isIncome: true,
-    isProcessed: true,
-  },
-  {
-    id: 'op-3',
-    title: 'Achat 38,2 g · 18K',
-    subtitle: 'Awa Traoré Bijouterie',
-    amount: 1235000,
-    date: '17 oct. 2026',
-    isIncome: false,
-    isProcessed: true,
-  },
-];
 
-const INITIAL_PURCHASES: PurchaseRecord[] = [
-  {
-    id: 'purch-1',
-    reference: 'ACH-2026-0001',
-    description: '18 oct. · Moussa Diakité · 2 g · 24K · 89 000 FCFA',
-    amount: 89000,
-    purchasedAt: '2026-10-18T10:15:00.000Z',
-    supplier: 'Moussa Diakité',
-    grossWeightGrams: 2,
-    nonGoldWeightGrams: 0,
-    netWeightGrams: 2,
-    karat: '24K',
-    goldCategory: 'Or brut',
-    purityPercent: 100,
-    referencePricePerGram: 44500,
-    payments: [
-      {
-        amount: 89000,
-        paidAt: '2026-10-18T10:15:00.000Z',
-        method: 'Paiement immédiat',
-        account: 'Caisse (espèces)',
-      },
-    ],
-  },
-  {
-    id: 'purch-2',
-    reference: 'ACH-2026-0002',
-    description: '18 oct. · Moussa Diakité · 124,6 g · 22K · 4 700 000 FCFA',
-    amount: 4700000,
-    purchasedAt: '2026-10-18T14:30:00.000Z',
-    supplier: 'Moussa Diakité',
-    grossWeightGrams: 124.6,
-    nonGoldWeightGrams: 0,
-    netWeightGrams: 124.6,
-    karat: '22K',
-    goldCategory: 'Or brut',
-    purityPercent: (22 / 24) * 100,
-    referencePricePerGram: 37720,
-    payments: [
-      {
-        amount: 4700000,
-        paidAt: '2026-10-18T14:30:00.000Z',
-        method: 'Paiement immédiat',
-        account: 'Ecobank',
-      },
-    ],
-  },
-];
 
-const INITIAL_CURRENCY_BALANCES: Record<string, number> = {
-  USD: 14500,
-  EUR: 8200,
-  XAF: 4500000,
-  XOF: 3200000,
-  AED: 26800,
-  CNY: 48500,
-};
 
-const INITIAL_EXCHANGES = [
-  '48 500 CNY · Chine · Li Wei Import-Export',
-  '6 250 000 XAF · Cameroun · Jean-Paul Mbarga',
-  '73 200 AED · Dubaï · Al Noor Gold Trading',
-];
 
-const INITIAL_SALES = [
-  'Al Noor Gold Trading · 512,3 g · bénéfice 2 371 698 FCFA',
-];
 
-const INITIAL_SALE_RECORDS: SaleRecord[] = [
-  {
-    id: 'sale-rec-1',
-    reference: 'VTE-2026-0001',
-    clientName: 'Mr. DIEFAGA-2',
-    date: '20/10/2026',
-    createdAt: '2026-10-20T10:00:00.000Z',
-    bars: [
-      {
-        id: 'bar-1',
-        srNo: '001',
-        barRef: 'P4015',
-        barWeight: 426.0,
-        sampleWeight: 2.82,
-        goldPurity: 0.707,
-        carat: 16.97,
-        pureWeightGrams: 303.176,
-        ounces: 9.75,
-      },
-    ],
-    totalGeneralWeightGrams: 426.0,
-    totalSampleWeightGrams: 2.82,
-    averagePurity: 0.707,
-    averageCarat: 16.97,
-    totalPureWeight24kGrams: 303.176,
-    totalPureOunces: 9.75,
-    fixingDate: '20/10/2026',
-    fixingPricePerOunceUsd: 4051.0,
-    grossRevenueUsd: 39486.39,
-    grossRevenueAed: 144915.05,
-    grossRevenueXaf: 23968238,
-    charges: [
-      {
-        id: 'ch-1',
-        date: '20/10/2026',
-        type: 'discount',
-        label: 'DISCOUNT',
-        rateOrDetails: '$ 11.50/oz',
-        amountUsd: 112.09,
-        amountAed: 411.39,
-      },
-      {
-        id: 'ch-2',
-        date: '20/10/2026',
-        type: 'testing',
-        label: 'TESTING',
-        rateOrDetails: 'Spectrométrie & Essai',
-        amountUsd: 13.62,
-        amountAed: 50.0,
-      },
-      {
-        id: 'ch-3',
-        date: '20/10/2026',
-        type: 'melting',
-        label: 'MELTING',
-        rateOrDetails: 'Frais de fonte',
-        amountUsd: 4.09,
-        amountAed: 15.0,
-      },
-      {
-        id: 'ch-4',
-        date: '20/10/2026',
-        type: 'customs',
-        label: 'CUSTOMS',
-        rateOrDetails: 'Douane & Export',
-        amountUsd: 13.62,
-        amountAed: 50.0,
-      },
-      {
-        id: 'ch-5',
-        date: '28/10/2026',
-        type: 'swap',
-        label: 'SWAP',
-        rateOrDetails: 'Frais de swap',
-        amountUsd: 54.58,
-        amountAed: 200.33,
-      },
-    ],
-    totalChargesUsd: 198.0,
-    advances: [
-      {
-        id: 'adv-1',
-        date: '20/10/2026',
-        label: 'TRANSFER FROM LOT 1 (Acompte)',
-        amountUsd: 35422.34,
-        amountAed: 130000.0,
-        amountXaf: 21501360,
-        account: 'Caisse (espèces)',
-        note: 'Acompte principal reçu au règlement',
-      },
-    ],
-    totalAdvancesUsd: 35422.34,
-    totalWithdrawUsd: 35620.36,
-    totalWithdrawAed: 130726.71,
-    balanceRemainingUsd: 3866.03,
-    balanceRemainingAed: 14188.34,
-    balanceRemainingXaf: 2346678,
-    usdToAedRate: 3.67,
-    usdToXafRate: 606.85,
-    status: 'partially_paid',
-    targetAccount: 'Caisse (espèces)',
-    notes: 'Bordereau export Dubaï - Lot P4015',
-  },
-];
 
-const INITIAL_PARTNERS: Partner[] = [
-  {
-    id: 'part-1',
-    name: 'El Hadj Ousmane Sow',
-    createdAt: '2026-09-01T08:00:00.000Z',
-    phone: '+223 66 50 11 22',
-    city: 'Bamako',
-    email: 'ousmane.sow@invest-sahel.com',
-    isActive: true,
-    type: 'Investisseur',
-  },
-  {
-    id: 'part-2',
-    name: 'Fonderie Moderne de Bamako',
-    createdAt: '2026-09-10T09:00:00.000Z',
-    phone: '+223 75 12 99 00',
-    city: 'Bamako',
-    email: 'fonderie.bamako@africagold.com',
-    isActive: true,
-    type: 'Transformateur',
-  },
-  {
-    id: 'part-3',
-    name: 'Société Aurifère du Sahel (SAS)',
-    createdAt: '2026-10-02T11:00:00.000Z',
-    phone: '+221 33 824 55 10',
-    city: 'Dakar',
-    email: 'direction@sahel-aurifere.sn',
-    isActive: true,
-    type: 'Partenaire financier',
-  },
-];
 
-const INITIAL_PARTNERSHIPS: Partnership[] = [
-  {
-    id: 'ptn-1',
-    reference: 'PAR-2026-0001',
-    scenario: 'financialPurchase',
-    status: 'transactionInProgress',
-    remunerationMethod: 'contractualProfitShares',
-    remunerationValue: 40,
-    note: 'Co-financement de la campagne d’achat de la mine artisanale de Yanfolila.',
-    createdAt: '2026-10-10T10:00:00.000Z',
-    members: [
-      {
-        id: 'mem-1',
-        partnerId: 'part-1',
-        name: 'El Hadj Ousmane Sow',
-        role: 'Co-investisseur (40%)',
-        phone: '+223 66 50 11 22',
-        profitSharePercent: 40,
-        contributions: [
-          {
-            id: 'c-1',
-            kind: 'financial',
-            isValidated: true,
-            amountXaf: 15000000,
-            purityIsProvisional: false,
-          },
-        ],
-      },
-      {
-        id: 'mem-2',
-        name: 'Cams Gold',
-        role: 'Opérateur principal (60%)',
-        isCompany: true,
-        profitSharePercent: 60,
-        contributions: [
-          {
-            id: 'c-2',
-            kind: 'financial',
-            isValidated: true,
-            amountXaf: 22500000,
-            purityIsProvisional: false,
-          },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'ptn-2',
-    reference: 'PAR-2026-0002',
-    scenario: 'meltingAndTransformation',
-    status: 'analysis',
-    remunerationMethod: 'fixedCommission',
-    remunerationValue: 250000,
-    note: 'Fonte et affinage de 4 lingots bruts vers 24K avant expédition Dubaï.',
-    createdAt: '2026-10-15T15:00:00.000Z',
-    analysisBefore: {
-      netWeightGrams: 840.5,
-      purityPercent: 89.2,
-      isProvisional: false,
-      analyzedAt: '2026-10-15T16:00:00.000Z',
-    },
-    analysisAfter: {
-      netWeightGrams: 832.1,
-      purityPercent: 91.8,
-      isProvisional: false,
-      analyzedAt: '2026-10-16T11:00:00.000Z',
-    },
-    members: [
-      {
-        id: 'mem-3',
-        partnerId: 'part-2',
-        name: 'Fonderie Moderne de Bamako',
-        role: 'Fondeur agréé',
-        phone: '+223 75 12 99 00',
-        contributions: [
-          {
-            id: 'c-3',
-            kind: 'service',
-            isValidated: true,
-            serviceDescription: 'Fonte haute température, analyse spectromètre XRF et coupellation.',
-            purityIsProvisional: false,
-          },
-        ],
-      },
-    ],
-  },
-];
 
-const INITIAL_LOANS: PartnershipLoan[] = [
-  {
-    id: 'loan-1',
-    reference: 'PRET-2026-0001',
-    partnerName: 'El Hadj Ousmane Sow',
-    partnerId: 'part-1',
-    direction: 'companyBorrows',
-    principalXaf: 10000000,
-    dueAt: '2026-11-30T00:00:00.000Z',
-    note: 'Avance de trésorerie pour grosse commande de lingotins.',
-    createdAt: '2026-10-05T09:00:00.000Z',
-    createdBy: 'Aminata',
-    repayments: [
-      {
-        id: 'rep-1',
-        amountXaf: 4000000,
-        paidAt: '2026-10-20T14:00:00.000Z',
-        note: 'Premier remboursement partiel après vente locale.',
-        createdBy: 'Aminata',
-      },
-    ],
-  },
-];
 
-export const INITIAL_USERS: AppUser[] = [
-  {
-    id: 'usr-1',
-    name: 'Mamadou Keita',
-    email: 'm.keita@camsgold.com',
-    phone: '+223 76 12 34 56',
-    role: 'ADMIN',
-    roleLabel: 'Administrateur / Gérant',
-    status: 'active',
-    avatarBg: '#D39725',
-    createdAt: '01/01/2026',
-    allowedModules: DEFAULT_ROLE_PERMISSIONS.ADMIN,
-  },
-  {
-    id: 'usr-2',
-    name: 'Fatoumata Bamba',
-    email: 'f.bamba@camsgold.com',
-    phone: '+223 65 98 76 54',
-    role: 'CASHIER',
-    roleLabel: 'Caissière Principale',
-    status: 'active',
-    avatarBg: '#008B62',
-    createdAt: '15/01/2026',
-    allowedModules: DEFAULT_ROLE_PERMISSIONS.CASHIER,
-  },
-  {
-    id: 'usr-3',
-    name: 'Ibrahim Diarra',
-    email: 'i.diarra@camsgold.com',
-    phone: '+223 70 11 22 33',
-    role: 'BUYER',
-    roleLabel: 'Acheteur & Peseur Or',
-    status: 'active',
-    avatarBg: '#D97706',
-    createdAt: '10/02/2026',
-    allowedModules: DEFAULT_ROLE_PERMISSIONS.BUYER,
-  },
-  {
-    id: 'usr-4',
-    name: 'Amadou Touré',
-    email: 'a.toure@camsgold.com',
-    phone: '+971 50 123 4567',
-    role: 'SALES',
-    roleLabel: 'Responsable Export & Dubaï',
-    status: 'active',
-    avatarBg: '#204B57',
-    createdAt: '05/02/2026',
-    allowedModules: DEFAULT_ROLE_PERMISSIONS.SALES,
-  },
-  {
-    id: 'usr-5',
-    name: 'Salif Coulibaly',
-    email: 's.coulibaly@camsgold.com',
-    phone: '+223 79 44 55 66',
-    role: 'AUDITOR',
-    roleLabel: 'Auditeur & Contrôleur de Gestion',
-    status: 'active',
-    avatarBg: '#6366F1',
-    createdAt: '20/02/2026',
-    allowedModules: DEFAULT_ROLE_PERMISSIONS.AUDITOR,
-  },
-];
 
-export const INITIAL_TASKS: AppTask[] = [
-  {
-    id: 'tsk-001',
-    reference: 'TSK-2026-001',
-    title: 'Pesée & contrôle de densité du lot d’or brut P4015',
-    description: 'Vérifier le poids brut général (426.000g), prélever l’échantillon (2.820g) et tester le titre au spectromètre avant expédition Dubaï.',
-    assignedRole: 'BUYER',
-    assignedUserId: 'usr-3',
-    assignedUserName: 'Ibrahim Diarra',
-    category: 'Achats & Fonderie',
-    priority: 'urgent',
-    status: 'in_progress',
-    dueDate: 'Aujourd’hui',
-    createdAt: '20/10/2026',
-    createdBy: 'Mamadou Keita (Admin)',
-  },
-  {
-    id: 'tsk-002',
-    reference: 'TSK-2026-002',
-    title: 'Encaisser le solde restant ($3,866.03) de Mr. DIEFAGA',
-    description: 'Vérifier la réception du complément sur le compte Dubaï / Caisse pour solder le bordereau EXP-2026-001.',
-    assignedRole: 'SALES',
-    assignedUserId: 'usr-4',
-    assignedUserName: 'Amadou Touré',
-    category: 'Ventes Dubaï',
-    priority: 'high',
-    status: 'todo',
-    dueDate: '25/10/2026',
-    createdAt: '20/10/2026',
-    createdBy: 'Mamadou Keita (Admin)',
-  },
-  {
-    id: 'tsk-003',
-    reference: 'TSK-2026-003',
-    title: 'Versement de 10 000 000 FCFA de la caisse espèces vers Ecobank',
-    description: 'Préparer le bordereau de versement espèces, faire le dépôt en agence et saisir la quittance dans le module Banques.',
-    assignedRole: 'CASHIER',
-    assignedUserId: 'usr-2',
-    assignedUserName: 'Fatoumata Bamba',
-    category: 'Caisse & Trésorerie',
-    priority: 'high',
-    status: 'todo',
-    dueDate: 'Aujourd’hui 15h00',
-    createdAt: '20/10/2026',
-    createdBy: 'Mamadou Keita (Admin)',
-  },
-  {
-    id: 'tsk-004',
-    reference: 'TSK-2026-004',
-    title: 'Inventaire physique hebdomadaire des stocks d’or (Brut, Fondu, Bijoux)',
-    description: 'Réconciliation des pesées physiques en coffre-fort avec le registre numérique du stock or.',
-    assignedRole: 'AUDITOR',
-    assignedUserId: 'usr-5',
-    assignedUserName: 'Salif Coulibaly',
-    category: 'Audit & Contrôle',
-    priority: 'normal',
-    status: 'todo',
-    dueDate: 'Vendredi 17h00',
-    createdAt: '21/10/2026',
-    createdBy: 'Mamadou Keita (Admin)',
-  },
-  {
-    id: 'tsk-005',
-    reference: 'TSK-2026-005',
-    title: 'Actualisation des cours devises et pointage stock USD / AED',
-    description: 'Vérifier les devises physiques en caisse et mettre à jour le cours officiel et taux marché noir.',
-    assignedRole: 'CASHIER',
-    assignedUserId: 'usr-2',
-    assignedUserName: 'Fatoumata Bamba',
-    category: 'Stock Or & Devises',
-    priority: 'normal',
-    status: 'completed',
-    dueDate: 'Aujourd’hui',
-    createdAt: '19/10/2026',
-    createdBy: 'Mamadou Keita (Admin)',
-    completedAt: '20/10/2026',
-    completedBy: 'Fatoumata Bamba',
-    completionNote: 'Stock USD 100% vérifié, 15,000 USD en coffre.',
-  },
-];
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-const loadRecordsWithoutSeedData = <T,>(
+const loadStoredRecords = <T,>(
   storageKey: string,
-  seedRecords: readonly T[],
   getRecordId: (record: T) => string
 ): T[] => {
   const saved = localStorage.getItem(storageKey);
@@ -1102,8 +529,7 @@ const loadRecordsWithoutSeedData = <T,>(
   try {
     const records = JSON.parse(saved) as T[];
     if (!Array.isArray(records)) return [];
-    const seedIds = new Set(seedRecords.map(getRecordId));
-    return records.filter((record) => !seedIds.has(getRecordId(record)));
+    return records.filter((record) => Boolean(getRecordId(record)));
   } catch {
     return [];
   }
@@ -1193,14 +619,6 @@ const getLegacyGoldMovementsFromStorage = (): CurrencyStockMovement[] => {
   }
 };
 
-const clearReportedDemoTreasury = (balances: Record<string, number>) => {
-  const total = Object.values(balances).reduce((sum, amount) => sum + amount, 0);
-  if (balances['Caisse (espèces)'] !== 456706 || total !== 88825886) return balances;
-
-  return Object.fromEntries(
-    [...new Set([...Object.keys(balances), 'Caisse (espèces)'])].map((account) => [account, 0])
-  );
-};
 
 const removeLegacyMarketRates = (config: Partial<PurchaseFormulaConfig>): Partial<PurchaseFormulaConfig> => ({
   ...config,
@@ -1225,43 +643,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCashPaymentRedirect(null);
   };
   const [contacts, setContacts] = useState<Contact[]>(() => {
-    return loadRecordsWithoutSeedData('cg_contacts', INITIAL_CONTACTS, (contact) => contact.reference);
+    return loadStoredRecords('cg_contacts', (contact: Contact) => contact.reference);
   });
   const [bankBalances, setBankBalances] = useState<Record<string, number>>(() => {
     const saved = localStorage.getItem('cg_bankBalances');
     if (!saved) return EMPTY_BANK_BALANCES;
     try {
       const balances = JSON.parse(saved) as Record<string, number>;
-      if (JSON.stringify(balances) === JSON.stringify(INITIAL_BANK_BALANCES)) return EMPTY_BANK_BALANCES;
-      return clearReportedDemoTreasury(balances);
+      return balances;
     } catch {
       return EMPTY_BANK_BALANCES;
     }
   });
   const [operations, setOperations] = useState<LedgerEntry[]>(() => {
-    return loadRecordsWithoutSeedData('cg_operations', INITIAL_OPERATIONS, (operation) => operation.id);
+    return loadStoredRecords('cg_operations', (operation: LedgerEntry) => operation.id);
   });
   const [cashDeletionHistory, setCashDeletionHistory] = useState<CashDeletionRecord[]>(() =>
-    loadRecordsWithoutSeedData(
+    loadStoredRecords(
       'cg_cashDeletionHistory',
-      [] as CashDeletionRecord[],
-      (record) => record.id
+      (record: CashDeletionRecord) => record.id
     )
   );
   const [purchases, setPurchases] = useState<PurchaseRecord[]>(() => {
-    return loadRecordsWithoutSeedData('cg_purchases', INITIAL_PURCHASES, (purchase) => purchase.id);
+    return loadStoredRecords('cg_purchases', (purchase: PurchaseRecord) => purchase.id);
   });
   const [stockMovements, setStockMovements] = useState<GoldStockMovement[]>(() => {
-    return loadRecordsWithoutSeedData('cg_stockMovements', INITIAL_STOCK_MOVEMENTS, (movement) => movement.id);
+    return loadStoredRecords('cg_stockMovements', (movement: GoldStockMovement) => movement.id);
   });
   const [currencyBalances, setCurrencyBalances] = useState<Record<string, number>>(() => {
     const saved = localStorage.getItem('cg_currencyBalances');
     if (!saved) return EMPTY_CURRENCY_BALANCES;
     try {
       const balances = JSON.parse(saved) as Record<string, number>;
-      if (JSON.stringify(balances) === JSON.stringify(INITIAL_CURRENCY_BALANCES)) {
-        return EMPTY_CURRENCY_BALANCES;
-      }
       const migrated = getLegacyGoldMovementsFromStorage();
       if (migrated.length === 0) return balances;
       const adjusted = { ...balances };
@@ -1328,19 +741,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return getLegacyGoldMovementsFromStorage();
   });
   const [exchanges, setExchanges] = useState<string[]>(() => {
-    return loadRecordsWithoutSeedData('cg_exchanges', INITIAL_EXCHANGES, (exchange) => exchange);
+    return loadStoredRecords('cg_exchanges', (exchange: string) => exchange);
   });
   const [sales, setSales] = useState<string[]>(() => {
-    return loadRecordsWithoutSeedData('cg_sales', INITIAL_SALES, (sale) => sale);
+    return loadStoredRecords('cg_sales', (sale: string) => sale);
   });
   const [saleRecords, setSaleRecords] = useState<SaleRecord[]>(() => {
-    return loadRecordsWithoutSeedData('cg_saleRecords', INITIAL_SALE_RECORDS, (sale) => sale.id);
+    return loadStoredRecords('cg_saleRecords', (sale: SaleRecord) => sale.id);
   });
   const [partners, setPartners] = useState<Partner[]>(() => {
-    return loadRecordsWithoutSeedData('cg_partners', INITIAL_PARTNERS, (partner) => partner.id);
+    return loadStoredRecords('cg_partners', (partner: Partner) => partner.id);
   });
   const [partnerships, setPartnerships] = useState<Partnership[]>(() => {
-    return loadRecordsWithoutSeedData('cg_partnerships', INITIAL_PARTNERSHIPS, (partnership) => partnership.id);
+    return loadStoredRecords('cg_partnerships', (partnership: Partnership) => partnership.id);
   });
   const [partnershipCashMovements, setPartnershipCashMovements] = useState<PartnershipCashMovement[]>(() => {
     const saved = localStorage.getItem('cg_partnership_cash_movements');
@@ -1353,7 +766,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
   const [loans, setLoans] = useState<PartnershipLoan[]>(() => {
-    return loadRecordsWithoutSeedData('cg_loans', INITIAL_LOANS, (loan) => loan.id);
+    return loadStoredRecords('cg_loans', (loan: PartnershipLoan) => loan.id);
   });
   const [purchaseFormulaConfig, setPurchaseFormulaConfig] = useState<PurchaseFormulaConfig>(() => {
     const saved = localStorage.getItem('cg_purchase_formula_config');
@@ -1373,11 +786,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [users, setUsers] = useState<AppUser[]>(() => {
-    return loadRecordsWithoutSeedData('cg_users', INITIAL_USERS, (user) => user.id);
+    return loadStoredRecords('cg_users', (user: AppUser) => user.id);
   });
 
   const [tasks, setTasks] = useState<AppTask[]>(() => {
-    return loadRecordsWithoutSeedData('cg_tasks', INITIAL_TASKS, (task) => task.id);
+    return loadStoredRecords('cg_tasks', (task: AppTask) => task.id);
   });
 
   const [employees, setEmployees] = useState<Employee[]>(() => {
@@ -1668,19 +1081,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubPurchases = FirebaseSyncService.subscribeToPurchases((remotePurchases, fromCache) => {
       if (fromCache) return;
       hasSyncedPurchasesRef.current = true;
-      const cleanedPurchases = remotePurchases.filter(
-        (purchase) => !INITIAL_PURCHASES.some((seed) => seed.id === purchase.id)
-      );
-      setPurchases(cleanedPurchases);
+      setPurchases(remotePurchases);
     });
 
     const unsubStock = FirebaseSyncService.subscribeToStockMovements((remoteMovements, fromCache) => {
       if (fromCache) return;
       hasSyncedStockRef.current = true;
-      const cleanedMovements = remoteMovements.filter(
-        (movement) => !INITIAL_STOCK_MOVEMENTS.some((seed) => seed.id === movement.id)
-      );
-      setStockMovements(cleanedMovements);
+      setStockMovements(remoteMovements);
     });
 
     const unsubAccounts = FirebaseSyncService.subscribeToAccounts((remoteBalances, fromCache) => {
@@ -1691,15 +1098,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      const keys = Object.keys(remoteBalances).sort();
-      const seedKeys = Object.keys(INITIAL_BANK_BALANCES).sort();
-      const isSeedBalance =
-        keys.length === seedKeys.length &&
-        keys.every((key, index) => key === seedKeys[index] && remoteBalances[key] === INITIAL_BANK_BALANCES[key]);
-      const cleanedBalances = isSeedBalance
-        ? EMPTY_BANK_BALANCES
-        : clearReportedDemoTreasury(remoteBalances);
-      setBankBalances(cleanedBalances);
+      setBankBalances(remoteBalances);
     });
 
     const unsubConfig = FirebaseSyncService.subscribeToFormulaConfig((remoteConfig, fromCache) => {
@@ -1718,7 +1117,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const unsubOperations = FirebaseSyncService.subscribeOperations((remoteOps, fromCache) => {
       if (fromCache) return;
-      const remoteOperations = remoteOps as LedgerEntry[];
+      const remoteOperations = (remoteOps as LedgerEntry[]).filter(
+        (operation) => !['op-1', 'op-2', 'op-3'].includes(operation.id)
+      );
       if (!hasSyncedOperationsRef.current) {
         hasSyncedOperationsRef.current = true;
         const remoteIds = new Set(remoteOperations.map((operation) => operation.id));
@@ -1770,9 +1171,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSaleRecords((prev) => {
           const merged = new Map<string, SaleRecord>();
           for (const localSale of prev) {
-            if (!INITIAL_SALE_RECORDS.some((seed) => seed.id === localSale.id)) {
-              merged.set(localSale.id, localSale);
-            }
+            merged.set(localSale.id, localSale);
           }
           for (const remoteSale of validRemote) {
             merged.set(remoteSale.id, remoteSale);
@@ -1986,6 +1385,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cashAccountName
     );
     if (!Number.isFinite(cashBalance)) return;
+
+    if ((bankBalances[cashAccountName] ?? 0) === cashBalance) return;
+
+    setBankBalances((previous) => {
+      const next = { ...previous, [cashAccountName]: cashBalance };
+      void FirebaseSyncService.saveBankBalances(next);
+      return next;
+    });
   }, [bankBalances, isSignedIn, operations]);
 
   useEffect(() => {
@@ -2247,6 +1654,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isProcessed: true,
     };
     setOperations((prev) => [newEntry, ...prev]);
+    setBankBalances((previous) => {
+      const next = { ...previous };
+      applyOperationBalanceImpact(newEntry, next, targetAccount);
+      FirebaseSyncService.saveBankBalances(next);
+      return next;
+    });
     FirebaseSyncService.saveOperation(newEntry);
     return { reference: refStr, entry: newEntry };
   };
@@ -2307,6 +1720,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isProcessed: true,
     };
     setOperations((prev) => [newEntry, ...prev]);
+    setBankBalances((previous) => {
+      const next = { ...previous };
+      applyOperationBalanceImpact(newEntry, next, targetAccount);
+      FirebaseSyncService.saveBankBalances(next);
+      return next;
+    });
     FirebaseSyncService.saveOperation(newEntry);
     return { reference: refStr, entry: newEntry };
   };
@@ -2324,6 +1743,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const next = { ...previous };
       reverseOperationBalanceImpact(oldOp, next, cashKey);
       applyOperationBalanceImpact(updatedOp, next, cashKey);
+      FirebaseSyncService.saveBankBalances(next);
       return next;
     });
     FirebaseSyncService.saveOperation(updatedOp);
@@ -2552,6 +1972,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       voidReason: 'Opération annulée depuis la caisse',
     };
     setOperations((prev) => prev.map((o) => (o.id === operationId ? voidedOperation : o)));
+    const cashKey =
+      Object.keys(bankBalances).find((key) => key.toLowerCase().includes('caisse')) ||
+      'Caisse (espèces)';
+    setBankBalances((previous) => {
+      const next = { ...previous };
+      reverseOperationBalanceImpact(op, next, cashKey);
+      FirebaseSyncService.saveBankBalances(next);
+      return next;
+    });
     FirebaseSyncService.saveOperation(voidedOperation);
     appendCashDeletionRecords(deletionRecords);
   };

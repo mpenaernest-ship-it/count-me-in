@@ -124,7 +124,6 @@ export const buildCaisseOperationMessage = ({
   details,
   txRef,
   availableBalanceAfterXaf,
-  availableCashBalanceAfterXaf,
   operationType,
 }: CaisseMessageParams): string => {
   const amountStr = formatCfaAmount(Math.abs(amountXaf));
@@ -158,11 +157,7 @@ export const buildCaisseOperationMessage = ({
   const line1 = [headerVerb, `REF:${cleanRef}`].filter(Boolean).join(' ');
   const line2 = `Motif: ${cleanDetails || 'Mouvement de caisse'}`;
   const line3 = `${contactName.trim() || 'Client'} Votre solde disponible est : *${balanceStr} CFA*`;
-  const cashBalanceLine =
-    Number.isFinite(availableCashBalanceAfterXaf)
-      ? `Solde disponible caisse: *${formatCfaAmount(availableCashBalanceAfterXaf as number)} CFA*`
-      : '';
-  return [line1, line2, line3, cashBalanceLine].filter(Boolean).join('\n');
+  return [line1, line2, line3].join('\n');
 };
 
 export interface StoreLedgerSnapshot {
