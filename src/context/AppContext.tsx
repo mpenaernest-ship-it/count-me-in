@@ -290,6 +290,7 @@ interface AppContextType {
     date?: string;
     note?: string;
     methodLabel?: string;
+    depositAsset?: 'cash' | 'gold';
   }) => {
     settledAmountXaf: number;
     summary: string;
@@ -5563,6 +5564,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     date,
     note,
     methodLabel,
+    depositAsset = 'cash',
   }: {
     contactName: string;
     reference?: string;
@@ -5582,6 +5584,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     date?: string;
     note?: string;
     methodLabel?: string;
+    depositAsset?: 'cash' | 'gold';
   }): {
     settledAmountXaf: number;
     summary: string;
@@ -5971,7 +5974,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (wallet === 'gold_currency') goldCurChanged = true;
             else curChanged = true;
 
-            if (!isComp) {
+            if (!isComp && depositAsset !== 'gold') {
               createdOps.push({
                 id: `op-${wallet === 'gold_currency' ? 'gcurpay' : 'curpay'}-${nowMs}-${createdOps.length}`,
                 title: `Vente devise · Encaissement crédit (${m.currency})`,
@@ -6069,7 +6072,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           salesChanged = true;
           FirebaseSyncService.saveFullSaleRecord(updatedSale);
 
-          if (!isComp) {
+          if (!isComp && depositAsset !== 'gold') {
             createdOps.push({
               id: `op-salepay-${s.id}-${nowMs}-${createdOps.length}`,
               title: 'Vente d’or · Encaissement caisse',
@@ -6139,7 +6142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
           loansChanged = true;
 
-          if (!isComp) {
+          if (!isComp && depositAsset !== 'gold') {
             createdOps.push({
               id: `op-loanpay-${nowMs}-${createdOps.length}`,
               title: `Encaissement prêt · ${l.partnerName}`,
@@ -6227,13 +6230,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
     }
 
-    // Solder une facture, une créance ou une dette est une opération comptable :
-    // elle ne crée aucun dépôt/retrait physique dans la caisse.
+    if (!isComp && createdOps.length > 0) {
+      setOperations((prev) => [...createdOps, ...prev]);
+      createdOps.forEach((entry) => FirebaseSyncService.saveOperation(entry));
+    }
+
+    if (depositAsset === 'gold' && direction === 'collect_in' && !isComp) {
+      const goldDepositRef = `DEPOR-${String(nowMs).slice(-6)}`;
+      const goldDepositEntry: LedgerEntry = {
+        id: `op-golddep-${nowMs}`,
+        title: `Dépôt d’or · ${cleanContact}`,
+        subtitle: `${settledLabels.join(', ')}${cleanNote ? ` · ${cleanNote}` : ''}`,
+        amount: settledAgainstItems,
+        date: displayDate,
+        createdAt: createdAtIso,
+        direction: 'IN',
+        isIncome: true,
+        isGoldDeposit: true,
+        isCashNeutral: true,
+        isCashDeposit: false,
+        depositor: cleanContact,
+        account: 'Apport en or',
+        notes: cleanNote || 'Apport d’or imputé automatiquement sur la dette',
+        reference: goldDepositRef,
+        isProcessed: true,
+      };
+      setOperations((prev) => [goldDepositEntry, ...prev.filter((op) => !createdOps.some((created) => created.id === op.id))]);
+      FirebaseSyncService.saveOperation(goldDepositEntry);
+    }
+
+    // Solder une facture, une créance ou une dette en mouvement de caisse
+    // crée bien l’opération correspondante et déduit automatiquement le solde.
     return {
       settledAmountXaf: settledAgainstItems,
-      summary: `${direction === 'collect_in' ? 'Encaissement comptable' : 'Règlement comptable'} de ${settledAgainstItems.toLocaleString('fr-FR')} FCFA enregistré sans effet sur la caisse (${settledLabels.join(', ')}).`,
+      summary: depositAsset === 'gold' && direction === 'collect_in'
+        ? `Apport d’or de ${settledAgainstItems.toLocaleString('fr-FR')} FCFA enregistré comme dépôt et imputé sur la dette (${settledLabels.join(', ')}).`
+        : `${direction === 'collect_in' ? 'Encaissement comptable' : 'Règlement comptable'} de ${settledAgainstItems.toLocaleString('fr-FR')} FCFA enregistré sans effet sur la caisse (${settledLabels.join(', ')}).`,
       reference:
-        settledItems[0]?.reference ||
+        (depositAsset === 'gold' && direction === 'collect_in'
+          ? `DEPOR-${String(nowMs).slice(-6)}`
+          : settledItems[0]?.reference) ||
         `${direction === 'collect_in' ? 'DEP' : 'RET'}-${String(nowMs).slice(-6)}`,
       settledItems,
     };

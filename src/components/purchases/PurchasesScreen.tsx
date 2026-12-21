@@ -130,13 +130,12 @@ export const PurchasesScreen: React.FC<{
   const [showingForm, setShowingForm] = useState(createOnlyMode);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [editingPurchase, setEditingPurchase] = useState<PurchaseRecord | null>(null);
-  const [filter, setFilter] = useState<'Tous' | 'À crédit' | 'En cours' | 'Soldés' | 'Annulés'>('Tous');
+  const [filter, setFilter] = useState<'Tous' | 'Annulés'>('Tous');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Form states
   const [seller, setSeller] = useState('');
   const [purchaseLines, setPurchaseLines] = useState<PurchaseLine[]>([createPurchaseLine(1)]);
-  const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
   const [goldPriceOunce, setGoldPriceOunce] = useState('');
   const [usdRate, setUsdRate] = useState('');
@@ -327,7 +326,6 @@ export const PurchasesScreen: React.FC<{
         manualPricePerGram: String(pricePerGram),
       },
     ]);
-    setDueDate(purchase.dueDate || '');
     setGoldPriceOunce(String(purchase.goldPricePerTroyOunceUsd ?? ''));
     setUsdRate(String(purchase.usdToXafRate ?? ''));
     setErrorMessage(null);
@@ -557,7 +555,6 @@ export const PurchasesScreen: React.FC<{
           referencePricePerGram: effectivePricePerGram,
           goldPricePerTroyOunceUsd: ounceNum,
           usdToXafRate: usdRateNum,
-          dueDate: dueDate.trim() || undefined,
         });
       } else {
         newlyCreatedPurchases = store.addPurchases(
@@ -575,7 +572,6 @@ export const PurchasesScreen: React.FC<{
             paymentAccount: undefined,
             initialPaymentAmount: 0,
             paymentMode: 'credit',
-            dueDate: dueDate.trim() || undefined,
             supplier,
             supplierReference: selectedSellerContact?.reference,
             supplierPhone: selectedSellerContact?.phone,
@@ -593,12 +589,11 @@ export const PurchasesScreen: React.FC<{
 
       // Reset form
       setPurchaseLines([createPurchaseLine(1)]);
-      setDueDate('');
       setNotes('');
       setSeller('');
       setEditingPurchase(null);
       if (createOnlyMode) {
-        setSuccessMessage('Achat d’or validé automatiquement à crédit ! Le règlement fournisseur s’effectue dans Caisse.');
+        setSuccessMessage('Achat d’or enregistré.');
         setTimeout(() => setSuccessMessage(null), 5000);
         setShowingForm(true);
       } else {
@@ -656,18 +651,7 @@ export const PurchasesScreen: React.FC<{
   // Filtered purchases
   const filteredPurchases = store.purchases.filter((p) => {
     if (filter === 'Annulés' && !p.cancelledAt) return false;
-    if (filter === 'Soldés') {
-      const paid = p.payments.reduce((sum, pay) => sum + pay.amount, 0);
-      if (p.cancelledAt || paid < p.amount) return false;
-    }
-    if (filter === 'À crédit') {
-      const paid = p.payments.reduce((sum, pay) => sum + pay.amount, 0);
-      if (p.cancelledAt || paid >= p.amount || (paid > 0 && p.paymentMode !== 'credit')) return false;
-    }
-    if (filter === 'En cours') {
-      const paid = p.payments.reduce((sum, pay) => sum + pay.amount, 0);
-      if (p.cancelledAt || paid >= p.amount) return false;
-    }
+    if (filter === 'Tous' && p.cancelledAt) return false;
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
       return (
@@ -718,7 +702,6 @@ export const PurchasesScreen: React.FC<{
                   setErrorMessage(null);
                   setPurchaseLines([createPurchaseLine(1)]);
                   setSeller('');
-                  setDueDate('');
                   toggleForm(true);
                 }
               }}
@@ -977,57 +960,16 @@ export const PurchasesScreen: React.FC<{
             </div>
 
             {editingPurchase ? (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
-                <div>
-                  Paiements déjà enregistrés :{' '}
-                  <strong>
-                    {formatMoney(
-                      editingPurchase.payments.reduce((sum, payment) => sum + payment.amount, 0)
-                    )}{' '}
-                    FCFA
-                  </strong>
-                  . Ils sont conservés sans modification.
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-[#192A24] mb-1">
-                    Échéance de règlement (optionnel)
-                  </label>
-                  <input
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    className="px-3 py-1.5 bg-white rounded-lg border border-amber-300 text-xs text-[#192A24]"
-                  />
-                </div>
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                Les données de l’achat peuvent être corrigées sans changer son montant réglé dans Caisse.
               </div>
             ) : (
               <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-extrabold uppercase tracking-wider">
-                        Crédit automatique à la validation
-                      </span>
-                      <span className="text-xs font-extrabold text-[#192A24]">
-                        0 FCFA décaissé ici
-                      </span>
-                    </div>
                     <p className="text-xs text-amber-950">
-                      Dette fournisseur enregistrée à la validation :{' '}
-                      <strong className="font-mono">{formatMoney(totalPurchasePrice)} FCFA</strong>. Tout paiement fournisseur s&apos;effectue ensuite dans{' '}
-                      <strong>Caisse</strong>.
+                      Achat enregistré : <strong className="font-mono">{formatMoney(totalPurchasePrice)} FCFA</strong>.
                     </p>
-                  </div>
-                  <div className="shrink-0">
-                    <label className="block text-[10px] font-bold uppercase text-amber-900 mb-1">
-                      Échéance (optionnel)
-                    </label>
-                    <input
-                      type="date"
-                      value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
-                      className="px-3 py-1.5 bg-white rounded-lg border border-amber-300 text-xs font-semibold text-[#192A24]"
-                    />
                   </div>
                 </div>
               </div>
@@ -1041,7 +983,6 @@ export const PurchasesScreen: React.FC<{
                   setErrorMessage(null);
                   if (createOnlyMode) {
                     setPurchaseLines([createPurchaseLine(1)]);
-                    setDueDate('');
                     setNotes('');
                     setSeller('');
                   } else {
@@ -1079,7 +1020,7 @@ export const PurchasesScreen: React.FC<{
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-              {(['Tous', 'À crédit', 'En cours', 'Soldés', 'Annulés'] as const).map((tab) => (
+              {(['Tous', 'Annulés'] as const).map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setFilter(tab)}
@@ -1103,10 +1044,6 @@ export const PurchasesScreen: React.FC<{
           </AppPanel>
         ) : (
           filteredPurchases.map((purchase) => {
-            const totalPaid = purchase.payments.reduce((acc, p) => acc + p.amount, 0);
-            const remaining = Math.max(0, purchase.amount - totalPaid);
-            const isSettled = !purchase.cancelledAt && remaining === 0;
-
             return (
               <AppPanel
                 key={purchase.id}
@@ -1129,8 +1066,6 @@ export const PurchasesScreen: React.FC<{
                       className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-xs flex-shrink-0 ${
                         purchase.cancelledAt
                           ? 'bg-red-100 text-red-600'
-                          : isSettled
-                          ? 'bg-emerald-100 text-emerald-700'
                           : 'bg-amber-100 text-amber-700'
                       }`}
                     >
@@ -1149,17 +1084,9 @@ export const PurchasesScreen: React.FC<{
                           <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-extrabold">
                             Annulé
                           </span>
-                        ) : isSettled ? (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-extrabold">
-                            Soldé
-                          </span>
-                        ) : totalPaid === 0 ? (
-                          <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-extrabold">
-                            À crédit · Reste: {formatMoney(remaining)} F
-                          </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">
-                            Acompte · Reste: {formatMoney(remaining)} F
+                          <span className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-extrabold">
+                            Achat enregistré
                           </span>
                         )}
                       </div>
@@ -1167,11 +1094,6 @@ export const PurchasesScreen: React.FC<{
                       <div className="text-xs text-[#7D8176] mt-1">
                         {formatDateTime(purchase.purchasedAt)} · {purchase.goldCategory} ·{' '}
                         {purchase.netWeightGrams || purchase.grossWeightGrams} g
-                        {purchase.dueDate && remaining > 0 && !purchase.cancelledAt && (
-                          <span className="ml-2 text-amber-800 font-semibold">
-                            · Échéance : {purchase.dueDate}
-                          </span>
-                        )}
                       </div>
 
                       {purchase.cancelledAt && (
@@ -1186,9 +1108,6 @@ export const PurchasesScreen: React.FC<{
                     <div className="text-left md:text-right">
                       <div className="text-base font-black text-[#192A24]">
                         {formatMoney(purchase.amount)} FCFA
-                      </div>
-                      <div className="text-[11px] text-[#7D8176]">
-                        Payé : {formatMoney(totalPaid)} FCFA
                       </div>
                     </div>
 

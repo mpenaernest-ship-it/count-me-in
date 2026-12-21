@@ -144,6 +144,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
   const [caisseAmount, setCaisseAmount] = useState('');
   const [caisseMotif, setCaisseMotif] = useState('');
   const [caisseDate, setCaisseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [caisseDepositAsset, setCaisseDepositAsset] = useState<'cash' | 'gold'>('cash');
   const [caisseOpexMode, setCaisseOpexMode] = useState<boolean>(!canDepotRetrait && canDepenses);
   const [caisseOpexCategory, setCaisseOpexCategory] = useState<string>('Dépense courante');
   const [caisseFeedback, setCaisseFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -1376,6 +1377,7 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
           mode: 'cash_movement',
           date: caisseDate || new Date().toISOString().slice(0, 10),
           note: caisseMotif.trim() || undefined,
+          depositAsset: caisseDepositAsset,
         });
         if (caisseOpexMode) setCaisseOpexMode(false);
         setCaisseFeedback({
@@ -3917,6 +3919,30 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                   <label className="block text-xs font-semibold text-[#192A24] mb-1.5">
                     Montant (FCFA)
                   </label>
+                  <div className="grid grid-cols-2 gap-2 mb-2">
+                    <button
+                      type="button"
+                      onClick={() => setCaisseDepositAsset('cash')}
+                      className={`py-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                        caisseDepositAsset === 'cash'
+                          ? 'bg-[#008B62] text-white border-[#008B62]'
+                          : 'bg-[#FAF8F3] text-[#192A24] border-[#E8D8BE]'
+                      }`}
+                    >
+                      Dépôt espèces
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCaisseDepositAsset('gold')}
+                      className={`py-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                        caisseDepositAsset === 'gold'
+                          ? 'bg-[#D39725] text-white border-[#D39725]'
+                          : 'bg-[#FAF8F3] text-[#192A24] border-[#E8D8BE]'
+                      }`}
+                    >
+                      Apport en or
+                    </button>
+                  </div>
                   <input
                     type="text"
                     inputMode="decimal"
@@ -4020,7 +4046,9 @@ export const CashScreen: React.FC<CashScreenProps> = ({ initialTab = 'achat' }) 
                           ) ||
                             (caisseSettlementTarget === 'AUTO' &&
                               selectedContactOpenItems.receivables.length > 0))
-                        ? 'Dépôt · Encaisser'
+                        ? caisseDepositAsset === 'gold'
+                          ? 'Apport or · Imputer dette'
+                          : 'Dépôt · Encaisser'
                         : 'Dépôt (+ Contact)'}
                     </span>
                   </button>

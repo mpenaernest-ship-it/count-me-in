@@ -168,6 +168,7 @@ export interface LedgerEntry {
   date: string;
   createdAt?: string; // ISO date string
   direction?: 'IN' | 'OUT';
+  isGoldDeposit?: boolean;
   voidedAt?: string;
   voidedBy?: string;
   voidReason?: string;
